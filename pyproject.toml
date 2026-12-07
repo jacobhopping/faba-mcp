@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "faba-mcp"
+version = "1.0.0"
+description = "Zero-dependency MCP server and x402 Base-USDC CLI for fabair-agents.com (FABA)"
+readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "Jacob Hopping", email = "support@fabair-agents.com" },
+]
+keywords = ["mcp", "model-context-protocol", "x402", "base", "usdc", "ai-agents", "a2a", "pqc"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+pay = ["eth-account>=0.13.0"]
+
+[project.urls]
+Homepage = "https://fabair-agents.com/"
+Documentation = "https://fabair-agents.com/docs/"
+Repository = "https://github.com/jacobhopping/faba-mcp"
+Issues = "https://github.com/jacobhopping/faba-mcp/issues"
+
+[project.scripts]
+faba-mcp = "faba_mcp_pkg.faba_mcp:main"
+faba-cli = "faba_mcp_pkg.faba_cli:main"
+
+[tool.setuptools.packages.find]
+include = ["faba_mcp_pkg*"]

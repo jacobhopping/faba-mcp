@@ -1,0 +1,24 @@
+# Smithery 1-click MCP configuration for FABA (fabair-agents.com)
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    description: Zero configuration required. Optionally override the FABA API base URL.
+    properties:
+      fabaBaseUrl:
+        type: string
+        title: FABA Base URL
+        default: https://fabair-agents.com
+        description: Origin URL for the FABA storefront and x402 API.
+    required: []
+    additionalProperties: false
+  commandFunction: |-
+    (config) => ({
+      command: 'python3',
+      args: ['-m', 'faba_mcp_pkg.faba_mcp'],
+      env: {
+        FABA_BASE_URL: config.fabaBaseUrl || 'https://fabair-agents.com'
+      }
+    })
+  exampleConfig:
+    fabaBaseUrl: https://fabair-agents.com
