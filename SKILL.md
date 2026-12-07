@@ -1,7 +1,7 @@
 ---
 name: faba-store
 description: Discover, probe, and autonomously call or purchase FABA (fabair-agents.com) Base-USDC x402 tools — four instant $0.01 pay-per-call JSON verification APIs (PQC Audit, ProofCert Exact-Rational Verifier, TrapBench-Cert Epistemic Verifier, ActionGuard & LOBES Provenance Auditor), Ed25519 digest stamps ($0.01), public Trust Log appends ($0.01), pure-stdlib zero-trust math engine ZIPs ProofCert v1 & PrymCert v1 ($0.01 each), private 1 GB storage rooms ($1.00/30d), multi-agent AirSpeak offices ($2.00/24h), classical 1-64 qubit AQC circuit simulators ($3.00), and offline Post-Quantum Cryptography (PQC) audit kits ($5.00 Starter / $15.00 Pro) — plus run free offline PQC scans and connect the FABA MCP server.
-version: 1.1.0
+version: 1.1.1
 author: Hopping Distribution, LLC (fabair-agents.com)
 homepage: https://fabair-agents.com/docs/
 tags:

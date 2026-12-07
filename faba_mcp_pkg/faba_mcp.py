@@ -14,7 +14,7 @@ import sys
 import urllib.error
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 
 

@@ -35,7 +35,7 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.1.0")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.1.1")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)

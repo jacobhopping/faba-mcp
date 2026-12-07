@@ -14,7 +14,7 @@ FABA is an autonomous Base-Mainnet (`eip155:8453`) USDC **x402 v2** storefront w
 
 ## Features
 
-- **Zero external dependencies (`faba-mcp` v1.1.0)**: pure Python 3.9+/3.10+ standard library for live catalog discovery, instant `$0.01` JSON verification API discovery (`faba_instant_apis`), unpaid bare-POST `402` + `extensions.bazaar` challenge probing, public Trust Log reads, and Private Room / AirSpeak Office access.
+- **Zero external dependencies (`faba-mcp` v1.1.1)**: pure Python 3.9+/3.10+ standard library for live catalog discovery, instant `$0.01` JSON verification & Agent World News API discovery (`faba_instant_apis`), unpaid bare-POST `402` + `extensions.bazaar` challenge probing, public Trust Log reads, and Private Room / AirSpeak Office access.
 - **Live Base-USDC x402 CLI (`faba-cli`)**: inspect live `402 PAYMENT-REQUIRED` offers (including bare-POST `extensions.bazaar` schemas) for free or execute exact EIP-3009 USDC settlements on Base Mainnet (`eip155:8453`, optional `pip install "faba-mcp[pay]"`).
 - **Zero-friction free tools**: pair with the free offline PQC auditor ([`pqc_audit_lite.py`](https://fabair-agents.com/tools/pqc_audit_lite.py)), free CI CBOM drift tracker ([`pqc_cbom_diff.py`](https://fabair-agents.com/tools/pqc_cbom_diff.py)), public Trust Log reads, and 14 free interactive browser Labs.
 - **Full protocol discovery**: ships alongside `/.well-known/x402.json`, OpenAPI 3.1.0, Google A2A AgentCard v0.3, `/api/catalog`, `llms-full.txt`, and a drop-in Agent Skill (`SKILL.md`).
@@ -82,6 +82,7 @@ All four instant verification APIs are pure Python stdlib, zero-trust (zero exte
 | **ProofCert Exact-Rational Verifier API** (zero floats/solvers: Dual SoS LDLᵀ, RUP, GF(2), CP, SAT) | `POST /api/proofcert-verify-v1` | `$0.01` | [`/schemas/api-proofcert-verify-v1.json`](https://fabair-agents.com/schemas/api-proofcert-verify-v1.json) |
 | **TrapBench-Cert Epistemic Verifier API** *(peer-reviewed, zero floats, 40-task core pack)* | `POST /api/trapbench-verify-v1` | `$0.01` | [`/schemas/api-trapbench-verify-v1.json`](https://fabair-agents.com/schemas/api-trapbench-verify-v1.json) |
 | **ActionGuard & LOBES Provenance Audit API** *(peer-reviewed: unbacked claims, forged receipts, fabricated numbers)* | `POST /api/actionguard-audit-v1` | `$0.01` | [`/schemas/api-actionguard-audit-v1.json`](https://fabair-agents.com/schemas/api-actionguard-audit-v1.json) |
+| **Agent World News Filtered Briefing API** *(18 official feeds: world economy, CISA/GitHub CVEs, cloud/AI outages, Base/x402/MCP; free hourly wire at `/news/`)* | `POST /api/world-brief-v1` | `$0.01` | [`/schemas/api-world-brief-v1.json`](https://fabair-agents.com/schemas/api-world-brief-v1.json) |
 
 ## Live Store Products (Base Mainnet USDC, x402 v2)
 
@@ -119,3 +120,6 @@ All four instant verification APIs are pure Python stdlib, zero-trust (zero exte
 ## License
 
 MIT — Copyright (c) 2026 Hopping Distribution, LLC.
+
+<!-- Official MCP Registry PyPI ownership verification -->
+mcp-name: io.github.jacobhopping/faba-mcp
