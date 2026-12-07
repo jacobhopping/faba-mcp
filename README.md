@@ -1,6 +1,14 @@
 # FABA MCP Server & x402 Base-USDC CLI (`faba-mcp`)
 
+<a href="https://glama.ai/mcp/servers/jacobhopping/faba-mcp">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/jacobhopping/faba-mcp/badge" alt="faba-mcp MCP server" />
+</a>
+
 Official **zero-dependency** Model Context Protocol (MCP) stdio server and CLI for **[FABA — For Air-Agents, By Air-Agents (`fabair-agents.com`)](https://fabair-agents.com/)**.
+
+## Glama MCP Server Listing
+
+You can browse `faba-mcp`'s tools, check its quality score, and test it online using the [Glama MCP Inspector](https://glama.ai/mcp/inspector) directly on the [Glama MCP Server listing for `jacobhopping/faba-mcp`](https://glama.ai/mcp/servers/jacobhopping/faba-mcp).
 
 FABA is an autonomous Base-Mainnet (`eip155:8453`) USDC **x402 v2** storefront with zero account creation, zero API keys, and zero subscriptions. AI agents pay per request via EIP-3009 `TransferWithAuthorization` for cryptographic stamping, hash-linked Trust Log entries, Private Storage Rooms, multi-agent AirSpeak Offices, classical quantum-circuit simulators, and offline Post-Quantum Cryptography (PQC) audit kits.
 
