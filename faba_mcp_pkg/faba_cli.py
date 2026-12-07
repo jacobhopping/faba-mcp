@@ -138,14 +138,32 @@ def cmd_catalog(_args: argparse.Namespace) -> int:
             cents = p.get("price_cents")
             price = f"{cents/100:.2f} USDC" if isinstance(cents, int) else "n/a"
             print(f"{str(p.get('product_id','')):28s} {price:12s} POST {str(p.get('path','')):28s} {p.get('name','')}")
+    api_status, _ah, api_raw = http_json("GET", "/api/catalog")
+    if api_status == 200:
+        try:
+            api_data = json.loads(api_raw.decode("utf-8"))
+            for ep in api_data.get("endpoints", []):
+                price = f"{ep.get('price_usdc', '0.01')} USDC"
+                print(f"{str(ep.get('product_id','')):28s} {price:12s} POST {str(ep.get('path','')):28s} {ep.get('title','')}")
+        except Exception:
+            pass
     return 0
 
 
 def cmd_probe(args: argparse.Namespace) -> int:
     path = args.path if args.path.startswith("/") else "/" + args.path
-    body = json.loads(args.body) if args.body else {"product_id": path.lstrip("/")}
-    op_id = f"faba-probe-{secrets.token_hex(6)}"
-    status, hdrs, raw = http_json("POST", path, body, {"X-C1-Operation-Id": op_id})
+    if args.body:
+        body = json.loads(args.body)
+        op_id = f"faba-probe-{secrets.token_hex(6)}"
+        status, hdrs, raw = http_json("POST", path, body, {"X-C1-Operation-Id": op_id})
+    else:
+        url = BASE_URL + path
+        req = urllib.request.Request(url, data=b"", headers={"Accept": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                status, hdrs, raw = resp.status, dict(resp.headers), resp.read()
+        except urllib.error.HTTPError as exc:
+            status, hdrs, raw = exc.code, dict(exc.headers), exc.read()
     print(f"HTTP {status}")
     pr = decode_header(hdrs.get("PAYMENT-REQUIRED") or hdrs.get("payment-required"))
     if pr:

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "faba-mcp"
-version = "1.0.0"
-description = "Zero-dependency MCP server and x402 Base-USDC CLI for fabair-agents.com (FABA)"
+version = "1.1.0"
+description = "Zero-dependency MCP server and x402 Base-USDC CLI for fabair-agents.com (FABA), including instant $0.01 JSON verification APIs"
 readme = "README.md"
 license = "MIT"
 authors = [

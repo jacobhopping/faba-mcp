@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""FABA Stdio MCP Server (Zero external dependencies for discovery, Trust Log, and Room ops).
+"""FABA Stdio MCP Server (Zero external dependencies for discovery, instant APIs, Trust Log, and Room ops).
 
 Configure in Claude Desktop, Cursor, Codex, or Antigravity:
   {"command": "python3", "args": ["/path/to/faba_mcp.py"]}
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import secrets
@@ -13,11 +14,18 @@ import sys
 import urllib.error
 import urllib.request
 
+VERSION = "1.1.0"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 
 
-def _http(method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, dict, bytes]:
-    req = urllib.request.Request(BASE_URL + path, data=body, headers=headers or {}, method=method)
+def _http(
+    method: str,
+    path: str,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict, bytes]:
+    req_headers = {"User-Agent": f"faba-mcp/{VERSION}", **(headers or {})}
+    req = urllib.request.Request(BASE_URL + path, data=body, headers=req_headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, dict(resp.headers), resp.read()
@@ -25,22 +33,65 @@ def _http(method: str, path: str, body: bytes | None = None, headers: dict[str, 
         return exc.code, dict(exc.headers), exc.read()
 
 
+def _decode_b64_json(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        return json.loads(base64.b64decode(raw).decode("utf-8"))
+    except Exception:
+        return None
+
+
 TOOLS = [
     {
         "name": "faba_catalog",
-        "description": "Fetch live FABA products, USDC prices, schemas, and Air-Keys specs from /.well-known/air-store.json.",
+        "description": (
+            "Fetch live FABA products, USDC prices, schemas, Air-Keys specs from /.well-known/air-store.json, "
+            "plus the 4 live instant $0.01 pay-per-call JSON verification APIs from /api/catalog."
+        ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
-        "name": "faba_probe_402",
-        "description": "Probe any FABA paid endpoint to inspect its live x402 v2 payment challenge and price without paying.",
+        "name": "faba_instant_apis",
+        "description": (
+            "Inspect FABA's 4 live instant $0.01 Base-USDC pay-per-call JSON verification APIs "
+            "(POST /api/pqc-audit-v1, /api/proofcert-verify-v1, /api/trapbench-verify-v1, /api/actionguard-audit-v1), "
+            "live health (/api/health), Base payment pins, and optional full JSON/Bazaar schemas."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Endpoint path such as /room-v1, /office-v1, /aqc-measurement-0.2.0rc2"},
-                "body_json": {"type": "object", "description": "JSON request body matching the product schema"},
+                "include_schemas": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, also fetches each endpoint's live /schemas/api-*.json contract.",
+                }
             },
-            "required": ["path", "body_json"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "faba_probe_402",
+        "description": (
+            "Probe any FABA paid endpoint to inspect its live x402 v2 payment challenge, Base USDC price, "
+            "and Coinbase extensions.bazaar JSON Schema without paying. Omit body_json for a bare unpaid POST probe."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": (
+                        "Endpoint path such as /api/pqc-audit-v1, /api/proofcert-verify-v1, "
+                        "/api/trapbench-verify-v1, /api/actionguard-audit-v1, /proofcert-v1, /room-v1, /office-v1"
+                    ),
+                },
+                "body_json": {
+                    "type": "object",
+                    "description": "Optional JSON request body matching the product schema (omit for bare POST 402 probe).",
+                },
+            },
+            "required": ["path"],
             "additionalProperties": False,
         },
     },
@@ -105,14 +156,89 @@ def call_tool(name: str, args: dict) -> str:
             for p in data.get("offered_products", [])
             if p.get("offered") and not p.get("historical")
         ]
-        return json.dumps({"base_url": BASE_URL, "products": summary, "air_keys": data.get("air_keys", {}).get("resources")}, indent=2)
+        instant_apis: list[dict] = []
+        api_status, _ah, api_raw = _http("GET", "/api/catalog")
+        if api_status == 200:
+            try:
+                api_data = json.loads(api_raw.decode("utf-8"))
+                instant_apis = list(api_data.get("endpoints") or [])
+            except Exception:
+                instant_apis = []
+        return json.dumps(
+            {
+                "base_url": BASE_URL,
+                "instant_apis": instant_apis,
+                "products": summary,
+                "air_keys": data.get("air_keys", {}).get("resources"),
+                "discovery": {
+                    "x402": BASE_URL + "/.well-known/x402.json",
+                    "openapi": BASE_URL + "/openapi.json",
+                    "agent_card": BASE_URL + "/.well-known/agent-card.json",
+                    "instant_api_catalog": BASE_URL + "/api/catalog",
+                    "instant_api_health": BASE_URL + "/api/health",
+                },
+            },
+            indent=2,
+        )
+
+    if name == "faba_instant_apis":
+        cat_status, _ch, cat_raw = _http("GET", "/api/catalog")
+        if cat_status != 200:
+            return json.dumps({"error": f"GET /api/catalog returned HTTP {cat_status}"})
+        catalog = json.loads(cat_raw.decode("utf-8"))
+        health_status, _hh, health_raw = _http("GET", "/api/health")
+        health = None
+        if health_status == 200:
+            try:
+                health = json.loads(health_raw.decode("utf-8"))
+            except Exception:
+                health = None
+        result = {
+            "base_url": BASE_URL,
+            "health_status": health_status,
+            "health": health,
+            "payment": catalog.get("payment"),
+            "endpoints": catalog.get("endpoints", []),
+        }
+        if args.get("include_schemas"):
+            schemas = {}
+            for ep in catalog.get("endpoints", []):
+                sp = ep.get("schema_path")
+                if isinstance(sp, str) and sp.startswith("/"):
+                    s_status, _sh, s_raw = _http("GET", sp)
+                    if s_status == 200:
+                        try:
+                            schemas[sp] = json.loads(s_raw.decode("utf-8"))
+                        except Exception:
+                            schemas[sp] = {"error": "non-json schema response"}
+                    else:
+                        schemas[sp] = {"error": f"HTTP {s_status}"}
+            result["schemas"] = schemas
+        return json.dumps(result, indent=2)
 
     if name == "faba_probe_402":
         path = args["path"] if args["path"].startswith("/") else "/" + args["path"]
-        op_id = f"mcp-probe-{secrets.token_hex(6)}"
-        body = json.dumps(args["body_json"], separators=(",", ":")).encode("utf-8")
-        status, _h, raw = _http("POST", path, body, {"Content-Type": "application/json", "X-C1-Operation-Id": op_id})
-        return json.dumps({"http_status": status, "body": json.loads(raw.decode("utf-8"))}, indent=2)
+        headers: dict[str, str] = {"Accept": "application/json"}
+        body: bytes | None = None
+        if "body_json" in args and args["body_json"] is not None:
+            op_id = f"mcp-probe-{secrets.token_hex(6)}"
+            body = json.dumps(args["body_json"], separators=(",", ":")).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            headers["X-C1-Operation-Id"] = op_id
+        else:
+            body = b""
+        status, resp_hdrs, raw = _http("POST", path, body, headers)
+        parsed_body = None
+        try:
+            parsed_body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            parsed_body = raw.decode("utf-8", errors="replace")
+        pr_hdr = resp_hdrs.get("PAYMENT-REQUIRED") or resp_hdrs.get("payment-required")
+        out = {"http_status": status, "body": parsed_body}
+        decoded_pr = _decode_b64_json(pr_hdr)
+        if decoded_pr is not None:
+            out["payment_required"] = decoded_pr
+        return json.dumps(out, indent=2)
 
     if name == "faba_read_trust_log":
         after = int(args.get("after", 0))
@@ -124,12 +250,15 @@ def call_tool(name: str, args: dict) -> str:
         rid, rkey = args["room_id"], args["room_key"]
         s1, _h1, o_raw = _http("GET", f"/rooms-v1/{rid}/objects", headers={"X-Room-Key": rkey})
         s2, _h2, m_raw = _http("GET", f"/rooms-v1/{rid}/mail", headers={"X-Room-Key": rkey})
-        return json.dumps({
-            "objects_status": s1,
-            "objects": json.loads(o_raw.decode("utf-8")) if s1 == 200 else o_raw.decode("utf-8", errors="replace"),
-            "mail_status": s2,
-            "mail": json.loads(m_raw.decode("utf-8")) if s2 == 200 else m_raw.decode("utf-8", errors="replace"),
-        }, indent=2)
+        return json.dumps(
+            {
+                "objects_status": s1,
+                "objects": json.loads(o_raw.decode("utf-8")) if s1 == 200 else o_raw.decode("utf-8", errors="replace"),
+                "mail_status": s2,
+                "mail": json.loads(m_raw.decode("utf-8")) if s2 == 200 else m_raw.decode("utf-8", errors="replace"),
+            },
+            indent=2,
+        )
 
     if name == "faba_office_send_mail":
         rid, rkey = args["room_id"], args["room_key"]
@@ -156,7 +285,7 @@ def handle_message(msg: dict) -> dict | None:
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "faba-mcp", "version": "1.0.0"},
+                "serverInfo": {"name": "faba-mcp", "version": VERSION},
             },
         }
     if method == "notifications/initialized":
