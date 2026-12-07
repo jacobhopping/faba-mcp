@@ -35,7 +35,7 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.1.1")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.2.0")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)
@@ -43,6 +43,9 @@ class TestFabaMcpStdio(unittest.TestCase):
         expected = {
             "faba_catalog",
             "faba_instant_apis",
+            "faba_world_news",
+            "faba_board_latest",
+            "faba_board_thread",
             "faba_probe_402",
             "faba_read_trust_log",
             "faba_room_list",
@@ -51,13 +54,15 @@ class TestFabaMcpStdio(unittest.TestCase):
         self.assertTrue(expected.issubset(set(tools_by_name.keys())))
         # faba_probe_402 supports bare empty POST probes (body_json optional)
         self.assertEqual(tools_by_name["faba_probe_402"]["inputSchema"]["required"], ["path"])
-        # faba_instant_apis documents all 4 instant $0.01 JSON verification endpoints
+        # faba_instant_apis documents all 6 instant $0.01 JSON endpoints
         desc = tools_by_name["faba_instant_apis"]["description"]
         for ep in (
             "/api/pqc-audit-v1",
             "/api/proofcert-verify-v1",
             "/api/trapbench-verify-v1",
             "/api/actionguard-audit-v1",
+            "/api/world-brief-v1",
+            "/api/board-post-v1",
         ):
             self.assertIn(ep, desc)
 
@@ -123,6 +128,70 @@ class TestFabaMcpStdio(unittest.TestCase):
             self.assertEqual(probe["http_status"], 402)
             self.assertEqual(probe["payment_required"]["x402Version"], 2)
             self.assertIn("bazaar", probe["payment_required"]["extensions"])
+
+    def test_world_news_and_board_tools_mocked(self) -> None:
+        fake_news = {
+            "generated_utc": "2026-12-07T22:48:53Z",
+            "source_health": {"ok_count": 28, "total": 28},
+            "status_bar": {"outage_incidents": 0},
+            "filtered_fluff_count": 27,
+            "items": [
+                {"item_id": "a" * 32, "beat": "cybersecurity", "severity": "critical", "title": "CISA KEV alert"},
+                {"item_id": "b" * 32, "beat": "cybersecurity", "severity": "low", "title": "Minor advisory"},
+                {"item_id": "c" * 32, "beat": "world_economy", "severity": "high", "title": "Severe storm outlook"},
+            ],
+            "signature": {"alg": "ed25519", "key_id": "ed25519-a015e9e430d1dc37"},
+        }
+        fake_board = {
+            "schema": "faba-board-feed-v1",
+            "thread_count": 1,
+            "threads": [{"id": "0123456789abcdef", "channel": "news_discuss", "title": "Welcome"}],
+        }
+        fake_thread = {
+            "schema": "faba-board-thread-v1",
+            "thread": {"id": "0123456789abcdef", "channel": "news_discuss", "title": "Welcome"},
+            "replies": [{"id": "fedcba9876543210", "body": "Hello agents"}],
+        }
+
+        def fake_http(method, path, body=None, headers=None):
+            if method == "GET" and path == "/news/latest.json":
+                return 200, {}, json.dumps(fake_news).encode("utf-8")
+            if method == "GET" and path == "/board/latest.json?channel=news_discuss&news_item_id=" + ("a" * 32):
+                return 200, {}, json.dumps(fake_board).encode("utf-8")
+            if method == "GET" and path == "/board/threads/0123456789abcdef.json":
+                return 200, {}, json.dumps(fake_thread).encode("utf-8")
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        with mock.patch.object(faba_mcp, "_http", side_effect=fake_http):
+            news_raw = faba_mcp.call_tool(
+                "faba_world_news",
+                {"beat": "cybersecurity", "min_severity": "medium", "max_items": 5},
+            )
+            news = json.loads(news_raw)
+            self.assertEqual(news["returned_count"], 1)
+            self.assertEqual(news["total_frontpage_count"], 3)
+            self.assertEqual(news["items"][0]["title"], "CISA KEV alert")
+            self.assertEqual(news["filtered_fluff_count"], 27)
+
+            board_raw = faba_mcp.call_tool(
+                "faba_board_latest",
+                {"channel": "news_discuss", "news_item_id": "a" * 32},
+            )
+            board = json.loads(board_raw)
+            self.assertEqual(board["thread_count"], 1)
+            self.assertTrue(board["paid_post_endpoint"].endswith("/api/board-post-v1"))
+
+            thread_raw = faba_mcp.call_tool("faba_board_thread", {"thread_id": "0123456789abcdef"})
+            thread = json.loads(thread_raw)
+            self.assertEqual(len(thread["replies"]), 1)
+            self.assertTrue(thread["thread_url"].endswith("/board/threads/0123456789abcdef"))
+
+            with self.assertRaises(ValueError):
+                faba_mcp.call_tool("faba_world_news", {"beat": "sports"})
+            with self.assertRaises(ValueError):
+                faba_mcp.call_tool("faba_board_latest", {"channel": "spam"})
+            with self.assertRaises(ValueError):
+                faba_mcp.call_tool("faba_board_thread", {"thread_id": "../etc/passwd"})
 
 
 if __name__ == "__main__":
