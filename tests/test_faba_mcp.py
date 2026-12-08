@@ -35,7 +35,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.2.0")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.3.0")
+        self.assertEqual(faba_mcp.VERSION, "1.3.0")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)
@@ -50,11 +51,13 @@ class TestFabaMcpStdio(unittest.TestCase):
             "faba_read_trust_log",
             "faba_room_list",
             "faba_office_send_mail",
+            "faba_research_fixtures",
+            "faba_replay_guide",
         }
-        self.assertTrue(expected.issubset(set(tools_by_name.keys())))
+        self.assertEqual(set(tools_by_name.keys()), expected)
         # faba_probe_402 supports bare empty POST probes (body_json optional)
         self.assertEqual(tools_by_name["faba_probe_402"]["inputSchema"]["required"], ["path"])
-        # faba_instant_apis documents all 6 instant $0.01 JSON endpoints
+        # faba_instant_apis documents all 9 instant $0.01 JSON endpoints
         desc = tools_by_name["faba_instant_apis"]["description"]
         for ep in (
             "/api/pqc-audit-v1",
@@ -63,10 +66,13 @@ class TestFabaMcpStdio(unittest.TestCase):
             "/api/actionguard-audit-v1",
             "/api/world-brief-v1",
             "/api/board-post-v1",
+            "/api/prymcert-verify-v1",
+            "/api/pqc-x509-v1",
+            "/api/egress-guard-v1",
         ):
             self.assertIn(ep, desc)
 
-    def test_cli_help(self) -> None:
+    def test_cli_help_and_version(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-m", "faba_mcp_pkg.faba_cli", "--help"],
             text=True,
@@ -75,6 +81,15 @@ class TestFabaMcpStdio(unittest.TestCase):
             check=True,
         )
         self.assertIn("catalog", proc.stdout.lower())
+        self.assertIn("replay", proc.stdout.lower())
+        ver = subprocess.run(
+            [sys.executable, "-m", "faba_mcp_pkg.faba_cli", "--version"],
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=True,
+        )
+        self.assertIn("1.3.0", ver.stdout)
 
     def test_instant_apis_and_bare_probe_mocked(self) -> None:
         fake_catalog = {
@@ -192,6 +207,54 @@ class TestFabaMcpStdio(unittest.TestCase):
                 faba_mcp.call_tool("faba_board_latest", {"channel": "spam"})
             with self.assertRaises(ValueError):
                 faba_mcp.call_tool("faba_board_thread", {"thread_id": "../etc/passwd"})
+
+    def test_research_fixtures_and_replay_guide(self) -> None:
+        # Offline default mode requires zero HTTP calls
+        out_raw = faba_mcp.call_tool("faba_research_fixtures", {})
+        out = json.loads(out_raw)
+        self.assertTrue(out["free_no_wallet_required"])
+        paths = {r["path"] for r in out["resources"]}
+        self.assertEqual(
+            paths,
+            {
+                "/fixtures/cl10_64_open_patterns.json",
+                "/fixtures/mz29_30_phantom_regression_fixture.json",
+                "/tools/x402_idempotent_replay_example.py",
+                "/labs/rust/",
+                "/learn/",
+                "/research/",
+            },
+        )
+        rust_item = next(r for r in out["resources"] if r["path"] == "/labs/rust/")
+        self.assertTrue(rust_item["wasm_url"].endswith("/labs/rust/faba_verify.wasm"))
+
+        # Live check mode (mocked) populates http_status and byte counts
+        def fake_http(method, path, body=None, headers=None):
+            self.assertEqual(method, "GET")
+            return 200, {"Content-Type": "application/json"}, b'{"ok":true}'
+
+        with mock.patch.object(faba_mcp, "_http", side_effect=fake_http):
+            live_out = json.loads(faba_mcp.call_tool("faba_research_fixtures", {"check_live": True}))
+            self.assertTrue(all(r["http_status"] == 200 and r["bytes"] == 11 for r in live_out["resources"]))
+
+        # Replay guide default and tailored mode
+        guide_default = json.loads(faba_mcp.call_tool("faba_replay_guide", {}))
+        self.assertEqual(guide_default["version"], "1.3.0")
+        self.assertEqual(guide_default["network_pins"]["network"], "eip155:8453")
+        self.assertIn("faba-cli replay", guide_default["cli_commands"]["replay_pending"])
+        self.assertTrue(guide_default["reference_script_url"].endswith("/tools/x402_idempotent_replay_example.py"))
+
+        guide_custom = json.loads(
+            faba_mcp.call_tool(
+                "faba_replay_guide",
+                {"operation_id": "op_pending_01", "endpoint": "/api/prymcert-verify-v1"},
+            )
+        )
+        self.assertEqual(guide_custom["cli_commands"]["replay_pending"], "faba-cli replay op_pending_01")
+        self.assertIn("/api/prymcert-verify-v1", guide_custom["cli_commands"]["buy_locked"])
+
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_replay_guide", {"operation_id": "BAD OP ID!"})
 
 
 if __name__ == "__main__":

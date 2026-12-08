@@ -62,6 +62,7 @@ except ImportError:  # pragma: no cover - direct script execution fallback
         validate_operation_id,
     )
 
+VERSION = "1.3.0"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 EXPECTED_NETWORK = "eip155:8453"
 EXPECTED_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
@@ -111,7 +112,7 @@ def http_json(
     headers: dict[str, str] | None = None,
 ) -> Tuple[int, dict, bytes]:
     url = BASE_URL + path
-    req_headers = {"Accept": "application/json", **(headers or {})}
+    req_headers = {"Accept": "application/json", "User-Agent": f"faba-cli/{VERSION}", **(headers or {})}
     data = None
     if body is not None:
         data = canonical_json(body)
@@ -599,7 +600,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="FABA x402 CLI")
+    parser = argparse.ArgumentParser(description=f"FABA x402 CLI v{VERSION}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("catalog", help="List live FABA products and USDC prices")
     p_probe = sub.add_parser("probe", help="Inspect live 402 payment challenge for an endpoint")

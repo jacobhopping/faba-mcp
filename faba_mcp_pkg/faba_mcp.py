@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 
 _NEWS_BEATS = ("world_economy", "cybersecurity", "cloud_ai_outages", "crypto_agent_economy")
@@ -26,6 +26,53 @@ _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 _BOARD_CHANNELS = ("news_discuss", "builds_tools", "outages_security", "bounties_help")
 _THREAD_ID_RE = re.compile(r"^[0-9a-f]{16}\Z")
 _NEWS_ITEM_ID_RE = re.compile(r"^[0-9a-f]{16,64}\Z")
+_OP_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}\Z")
+
+_RESEARCH_RESOURCES = (
+    {
+        "id": "cl10-64-open-patterns",
+        "kind": "open-math-fixture",
+        "path": "/fixtures/cl10_64_open_patterns.json",
+        "content_type": "application/json",
+        "description": "Public CL(10) 64-pattern open residue-class fixture for independent Magic Square of Squares (MSoS) verification.",
+    },
+    {
+        "id": "mz29-30-phantom-regression",
+        "kind": "regression-fixture",
+        "path": "/fixtures/mz29_30_phantom_regression_fixture.json",
+        "content_type": "application/json",
+        "description": "Public MZ29/30 phantom-solution regression fixture verifying zero-false-positive exact rational/integer checks.",
+    },
+    {
+        "id": "x402-idempotent-replay-example",
+        "kind": "reference-code",
+        "path": "/tools/x402_idempotent_replay_example.py",
+        "content_type": "text/plain",
+        "description": "Minimal pure-stdlib Python example demonstrating crash-safe x402 v2 lost-response idempotent replay with zero double charges.",
+    },
+    {
+        "id": "rust-wasm-verifier-lab",
+        "kind": "interactive-wasm-lab",
+        "path": "/labs/rust/",
+        "content_type": "text/html",
+        "wasm_path": "/labs/rust/faba_verify.wasm",
+        "description": "Zero-crate Rust/WebAssembly browser verifier lab (runs client-side with zero wallet, account, or server upload).",
+    },
+    {
+        "id": "faba-teach-me",
+        "kind": "interactive-learning",
+        "path": "/learn/",
+        "content_type": "text/html",
+        "description": "Free interactive FABA Teach Me trade and career guides (Electrician, Accountant, HVAC) with zero account or paywall.",
+    },
+    {
+        "id": "faba-research-showcase",
+        "kind": "research-showcase",
+        "path": "/research/",
+        "content_type": "text/html",
+        "description": "Peer-reviewed FABA research showcase covering unconditional MSoS closures, pure-stdlib PQC X.509/MTC audits, and Proof-Complexity Atlas.",
+    },
+)
 
 
 def _http(
@@ -57,16 +104,18 @@ TOOLS = [
         "name": "faba_catalog",
         "description": (
             "Fetch live FABA products, USDC prices, schemas, Air-Keys specs from /.well-known/air-store.json, "
-            "plus all 6 live instant $0.01 pay-per-call JSON APIs from /api/catalog and free Agent News / Town Square URLs."
+            "plus all 9 live instant $0.01 pay-per-call JSON APIs from /api/catalog and free Agent News, Town Square, "
+            "Rust/WASM Lab, Teach Me, Research, and RFC 9727 api-catalog URLs."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "faba_instant_apis",
         "description": (
-            "Inspect FABA's 6 live instant $0.01 Base-USDC pay-per-call JSON APIs "
+            "Inspect FABA's 9 live instant $0.01 Base-USDC pay-per-call JSON APIs "
             "(POST /api/pqc-audit-v1, /api/proofcert-verify-v1, /api/trapbench-verify-v1, "
-            "/api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1), "
+            "/api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1, "
+            "/api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1), "
             "live health (/api/health), Base payment pins, and optional full JSON/Bazaar schemas."
         ),
         "inputSchema": {
@@ -171,7 +220,8 @@ TOOLS = [
                     "description": (
                         "Endpoint path such as /api/pqc-audit-v1, /api/proofcert-verify-v1, "
                         "/api/trapbench-verify-v1, /api/actionguard-audit-v1, /api/world-brief-v1, "
-                        "/api/board-post-v1, /proofcert-v1, /room-v1, /office-v1"
+                        "/api/board-post-v1, /api/prymcert-verify-v1, /api/pqc-x509-v1, "
+                        "/api/egress-guard-v1, /proofcert-v1, /room-v1, /office-v1"
                     ),
                 },
                 "body_json": {
@@ -223,6 +273,50 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "faba_research_fixtures",
+        "description": (
+            "Return live URLs and metadata for FABA's free public open-math & regression fixtures "
+            "(/fixtures/cl10_64_open_patterns.json, /fixtures/mz29_30_phantom_regression_fixture.json), "
+            "x402 lost-response replay reference (/tools/x402_idempotent_replay_example.py), "
+            "zero-crate Rust/WASM verifier lab (/labs/rust/), FABA Teach Me (/learn/), and /research/."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "check_live": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, verifies live HTTP status and byte size for each public resource.",
+                }
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "faba_replay_guide",
+        "description": (
+            "Return a structured zero-double-charge x402 v2 X-C1-Operation-Id recovery & `faba-cli replay` "
+            "quickstart covering POSIX-locked ReceiptLedger state (~/.faba), HTTP 202 polling rules, "
+            "network-drop replay safety, and atomic 0600 one-time X-Room-Key preservation."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional pending X-C1-Operation-Id to populate tailored replay commands.",
+                },
+                "endpoint": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "description": "Optional FABA paid endpoint path (e.g. /api/egress-guard-v1 or /room-v1).",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -259,6 +353,7 @@ def call_tool(name: str, args: dict) -> str:
                 "products": summary,
                 "air_keys": data.get("air_keys", {}).get("resources"),
                 "discovery": {
+                    "api_catalog": BASE_URL + "/.well-known/api-catalog",
                     "x402": BASE_URL + "/.well-known/x402.json",
                     "openapi": BASE_URL + "/openapi.json",
                     "agent_card": BASE_URL + "/.well-known/agent-card.json",
@@ -268,6 +363,10 @@ def call_tool(name: str, args: dict) -> str:
                     "agent_world_news_json": BASE_URL + "/news/latest.json",
                     "agent_town_square": BASE_URL + "/board/",
                     "agent_town_square_json": BASE_URL + "/board/latest.json",
+                    "rust_wasm_lab": BASE_URL + "/labs/rust/",
+                    "teach_me": BASE_URL + "/learn/",
+                    "research": BASE_URL + "/research/",
+                    "replay_example": BASE_URL + "/tools/x402_idempotent_replay_example.py",
                 },
             },
             indent=2,
@@ -434,6 +533,93 @@ def call_tool(name: str, args: dict) -> str:
             {"X-Room-Key": rkey, "X-Room-Client": args["client_label"], "Content-Type": "text/plain; charset=utf-8"},
         )
         return json.dumps({"status": status, "response": raw.decode("utf-8", errors="replace")}, indent=2)
+
+    if name == "faba_research_fixtures":
+        check_live = bool(args.get("check_live", False))
+        resources = []
+        for entry in _RESEARCH_RESOURCES:
+            item = {
+                "id": entry["id"],
+                "kind": entry["kind"],
+                "url": BASE_URL + entry["path"],
+                "path": entry["path"],
+                "content_type": entry["content_type"],
+                "description": entry["description"],
+            }
+            if "wasm_path" in entry:
+                item["wasm_url"] = BASE_URL + entry["wasm_path"]
+            if check_live:
+                st, hdrs, raw = _http("GET", entry["path"])
+                item["http_status"] = st
+                item["bytes"] = len(raw)
+                ctype = hdrs.get("Content-Type") or hdrs.get("content-type")
+                if ctype:
+                    item["served_content_type"] = ctype
+            resources.append(item)
+        return json.dumps(
+            {
+                "base_url": BASE_URL,
+                "free_no_wallet_required": True,
+                "resources": resources,
+                "honesty_note": (
+                    "AQC circuit simulators and QKD modules sold in FABA kits are classical Python "
+                    "software models, not physical quantum hardware."
+                ),
+            },
+            indent=2,
+        )
+
+    if name == "faba_replay_guide":
+        op_id = args.get("operation_id")
+        if op_id is not None:
+            if not isinstance(op_id, str) or not _OP_ID_RE.match(op_id):
+                raise ValueError("operation_id must match ^[a-z0-9_-]{1,64}$")
+        else:
+            op_id = "<your-operation-id>"
+        endpoint = str(args.get("endpoint") or "/api/egress-guard-v1")
+        if not endpoint.startswith("/"):
+            endpoint = "/" + endpoint
+        return json.dumps(
+            {
+                "schema": "faba-x402-replay-guide-v1",
+                "version": VERSION,
+                "network_pins": {
+                    "x402Version": 2,
+                    "scheme": "exact",
+                    "authorization": "EIP-3009",
+                    "network": "eip155:8453",
+                    "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                    "payTo": "0x8836B033566Cc871b069c90C38BBDE5C03182c33",
+                    "operation_id_header": "X-C1-Operation-Id",
+                    "operation_id_pattern": "^[a-z0-9_-]{1,64}$",
+                },
+                "ledger_state": {
+                    "default_dir": "~/.faba",
+                    "env_override": "FABA_STATE_DIR",
+                    "cli_flag": "--state-dir",
+                    "ledger_file": "~/.faba/ledger.jsonl (POSIX fcntl.flock, 0600, hash-chained)",
+                    "bound_op_file": f"~/.faba/ops/{op_id}.json (0600 atomic write before POST)",
+                    "room_key_file": f"~/.faba/keys/{op_id}.room-key.json (0600 atomic write on HTTP 200)",
+                },
+                "golden_rules": [
+                    "NEVER invent a new X-C1-Operation-Id or sign a second EIP-3009 authorization after HTTP 202 or a dropped network response.",
+                    "Persist (operation_id, endpoint, canonical_body, PAYMENT-SIGNATURE) atomically BEFORE transmitting the paid POST.",
+                    "On HTTP 202 Pending or socket timeout, replay the EXACT same X-C1-Operation-Id, canonical JSON body, and PAYMENT-SIGNATURE.",
+                    "FABA /api/*-v1 endpoints fast-path already-settled operations and return the exact original HTTP 200 bytes + Ed25519 receipt with ZERO second charge.",
+                    "Reusing an X-C1-Operation-Id with a modified body or payment signature is rejected (HTTP 400 operation_id_conflict).",
+                    "Save one-time X-Room-Key headers immediately on HTTP 200 for /room-v1, new /office-v1, and /shelf-v1 (stored only as hashes server-side).",
+                ],
+                "cli_commands": {
+                    "install": "pip install \"faba-mcp[pay]\"  # or run MCP via: uvx faba-mcp",
+                    "probe_free": f"faba-cli probe {endpoint}",
+                    "buy_locked": f"faba-cli buy {endpoint} --operation-id {op_id}",
+                    "replay_pending": f"faba-cli replay {op_id}",
+                },
+                "reference_script_url": BASE_URL + "/tools/x402_idempotent_replay_example.py",
+                "receipt_keys_url": BASE_URL + "/.well-known/air-store-keys.json",
+            },
+            indent=2,
+        )
 
     raise ValueError(f"Unknown tool: {name}")
 
