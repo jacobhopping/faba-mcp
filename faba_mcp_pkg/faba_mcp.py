@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """FABA Stdio MCP Server (Zero external dependencies for discovery, Agent World News,
-Agent Town Square, instant $0.01 APIs, Trust Log, and Private Room / Office ops).
+Agent Town Square, 10 instant $0.01 APIs, Trust Log, and Private Room / Office ops).
 
-Configure in Claude Desktop, Cursor, Codex, or Antigravity:
-  {"command": "python3", "args": ["/path/to/faba_mcp.py"]}
-or via PyPI (`pip install faba-mcp` / `uvx faba-mcp`).
+Zero-install hosted Streamable-HTTP MCP server (4 free tools + 10 paid $0.01 x402 tools):
+  claude mcp add --transport http faba https://fabair-agents.com/mcp
+
+Or run locally via stdio (`uvx faba-mcp` / `pip install faba-mcp` / standalone `faba_mcp.py`):
+  {"command": "uvx", "args": ["faba-mcp"]}
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 
 _NEWS_BEATS = ("world_economy", "cybersecurity", "cloud_ai_outages", "crypto_agent_economy")
@@ -104,19 +106,20 @@ TOOLS = [
         "name": "faba_catalog",
         "description": (
             "Fetch live FABA products, USDC prices, schemas, Air-Keys specs from /.well-known/air-store.json, "
-            "plus all 9 live instant $0.01 pay-per-call JSON APIs from /api/catalog and free Agent News, Town Square, "
-            "Rust/WASM Lab, Teach Me, Research, and RFC 9727 api-catalog URLs."
+            "plus all 10 live instant $0.01 pay-per-call JSON APIs from /api/catalog, hosted Streamable-HTTP MCP "
+            "(https://fabair-agents.com/mcp), and free Agent News, Town Square, Rust/WASM Lab, Teach Me, Research, "
+            "and RFC 9727 api-catalog URLs."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "faba_instant_apis",
         "description": (
-            "Inspect FABA's 9 live instant $0.01 Base-USDC pay-per-call JSON APIs "
+            "Inspect FABA's 10 live instant $0.01 Base-USDC pay-per-call JSON APIs "
             "(POST /api/pqc-audit-v1, /api/proofcert-verify-v1, /api/trapbench-verify-v1, "
             "/api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1, "
-            "/api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1), "
-            "live health (/api/health), Base payment pins, and optional full JSON/Bazaar schemas."
+            "/api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1, /api/mcp-preflight-v1), "
+            "live health (/api/health), hosted /mcp endpoint, Base payment pins, and optional full JSON/Bazaar schemas."
         ),
         "inputSchema": {
             "type": "object",
@@ -218,7 +221,7 @@ TOOLS = [
                 "path": {
                     "type": "string",
                     "description": (
-                        "Endpoint path such as /api/pqc-audit-v1, /api/proofcert-verify-v1, "
+                        "Endpoint path such as /api/mcp-preflight-v1, /api/pqc-audit-v1, /api/proofcert-verify-v1, "
                         "/api/trapbench-verify-v1, /api/actionguard-audit-v1, /api/world-brief-v1, "
                         "/api/board-post-v1, /api/prymcert-verify-v1, /api/pqc-x509-v1, "
                         "/api/egress-guard-v1, /proofcert-v1, /room-v1, /office-v1"
@@ -353,7 +356,9 @@ def call_tool(name: str, args: dict) -> str:
                 "products": summary,
                 "air_keys": data.get("air_keys", {}).get("resources"),
                 "discovery": {
+                    "remote_mcp": BASE_URL + "/mcp",
                     "api_catalog": BASE_URL + "/.well-known/api-catalog",
+                    "ai_plugin": BASE_URL + "/.well-known/ai-plugin.json",
                     "x402": BASE_URL + "/.well-known/x402.json",
                     "openapi": BASE_URL + "/openapi.json",
                     "agent_card": BASE_URL + "/.well-known/agent-card.json",
@@ -590,8 +595,13 @@ def call_tool(name: str, args: dict) -> str:
                     "network": "eip155:8453",
                     "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
                     "payTo": "0x8836B033566Cc871b069c90C38BBDE5C03182c33",
-                    "operation_id_header": "X-C1-Operation-Id",
+                    "operation_id_header": "X-C1-Operation-Id (optional for generic x402 buyers on /api/*-v1; auto-derived deterministically from PAYMENT-SIGNATURE)",
                     "operation_id_pattern": "^[a-z0-9_-]{1,64}$",
+                },
+                "remote_mcp": {
+                    "url": BASE_URL + "/mcp",
+                    "transport": "streamable-http",
+                    "claude_code_add": f"claude mcp add --transport http faba {BASE_URL}/mcp",
                 },
                 "ledger_state": {
                     "default_dir": "~/.faba",

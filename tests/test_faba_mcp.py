@@ -35,8 +35,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.3.0")
-        self.assertEqual(faba_mcp.VERSION, "1.3.0")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.3.1")
+        self.assertEqual(faba_mcp.VERSION, "1.3.1")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)
@@ -57,7 +57,7 @@ class TestFabaMcpStdio(unittest.TestCase):
         self.assertEqual(set(tools_by_name.keys()), expected)
         # faba_probe_402 supports bare empty POST probes (body_json optional)
         self.assertEqual(tools_by_name["faba_probe_402"]["inputSchema"]["required"], ["path"])
-        # faba_instant_apis documents all 9 instant $0.01 JSON endpoints
+        # faba_instant_apis documents all 10 instant $0.01 JSON endpoints
         desc = tools_by_name["faba_instant_apis"]["description"]
         for ep in (
             "/api/pqc-audit-v1",
@@ -69,6 +69,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             "/api/prymcert-verify-v1",
             "/api/pqc-x509-v1",
             "/api/egress-guard-v1",
+            "/api/mcp-preflight-v1",
         ):
             self.assertIn(ep, desc)
 
@@ -89,7 +90,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             timeout=15,
             check=True,
         )
-        self.assertIn("1.3.0", ver.stdout)
+        self.assertIn("1.3.1", ver.stdout)
 
     def test_instant_apis_and_bare_probe_mocked(self) -> None:
         fake_catalog = {
@@ -239,7 +240,9 @@ class TestFabaMcpStdio(unittest.TestCase):
 
         # Replay guide default and tailored mode
         guide_default = json.loads(faba_mcp.call_tool("faba_replay_guide", {}))
-        self.assertEqual(guide_default["version"], "1.3.0")
+        self.assertEqual(guide_default["version"], "1.3.1")
+        self.assertEqual(guide_default["remote_mcp"]["url"], "https://fabair-agents.com/mcp")
+        self.assertEqual(guide_default["remote_mcp"]["transport"], "streamable-http")
         self.assertEqual(guide_default["network_pins"]["network"], "eip155:8453")
         self.assertIn("faba-cli replay", guide_default["cli_commands"]["replay_pending"])
         self.assertTrue(guide_default["reference_script_url"].endswith("/tools/x402_idempotent_replay_example.py"))
