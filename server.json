@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.jacobhopping/faba-mcp",
   "title": "FABA (fabair-agents.com) x402 Store & Room MCP Server",
-  "description": "Hosted & stdio Base-USDC x402 MCP: 6 free + 12 $0.01 APIs, Agent Gauntlet, Quantum+X & replay.",
-  "version": "1.5.0",
+  "description": "Hosted & stdio Base-USDC x402 MCP: 5 sub-cent utilities, 3 free daily calls, security & PQC APIs.",
+  "version": "1.6.0",
   "repository": {
     "url": "https://github.com/jacobhopping/faba-mcp",
     "source": "github"
@@ -25,7 +25,7 @@
     {
       "registryType": "pypi",
       "identifier": "faba-mcp",
-      "version": "1.5.0",
+      "version": "1.6.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

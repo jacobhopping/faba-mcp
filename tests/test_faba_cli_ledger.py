@@ -386,6 +386,87 @@ class TestFabaCliDoubleSpendLock(unittest.TestCase):
                 rk,
             )
 
+    def test_v160_cli_trial_flag_and_new_zip_products(self) -> None:
+        # 1. probe --trial and buy --trial send X-FABA-Trial: 1 without FABA_PRIVATE_KEY
+        seen = []
+
+        def fake_trial_http(method, path, body=None, headers=None):
+            seen.append((method, path, dict(body or {}), dict(headers or {})))
+            return (
+                200,
+                {"Content-Type": "application/json", "X-FABA-Trial-Remaining": "2"},
+                json.dumps({"mode": "free_trial", "result": {"ok": True}}).encode("utf-8"),
+            )
+
+        env_no_key = {k: v for k, v in os.environ.items() if k != "FABA_PRIVATE_KEY"}
+        with mock.patch.dict(os.environ, env_no_key, clear=True):
+            with mock.patch.object(faba_cli, "http_json", side_effect=fake_trial_http):
+                out1 = io.StringIO()
+                with mock.patch("sys.stdout", out1):
+                    rc1 = faba_cli.main(["probe", "/api/dns-tls-v1", "--trial", "--body", '{"domain":"example.com"}'])
+                self.assertEqual(rc1, 0)
+                self.assertIn("remaining=2", out1.getvalue())
+                self.assertEqual(seen[-1][3].get("X-FABA-Trial"), "1")
+
+                out2 = io.StringIO()
+                with mock.patch("sys.stdout", out2):
+                    rc2 = faba_cli.main(["buy", "/api/contact-clean-v1", "--trial", "--body", '{"contacts":[{"email":"a@example.com"}],"verify_domains":false}'])
+                self.assertEqual(rc2, 0)
+                self.assertEqual(seen[-1][1], "/api/contact-clean-v1")
+                self.assertEqual(seen[-1][3].get("X-FABA-Trial"), "1")
+
+            # Write-state routes & ZIP routes reject --trial cleanly without HTTP call
+            for excluded in ("/api/board-post-v1", "/api/agent-gauntlet-v1", "/lumen-isle-v1"):
+                err_buf = io.StringIO()
+                with mock.patch.object(faba_cli, "http_json", side_effect=AssertionError("MUST NOT CALL HTTP")):
+                    with mock.patch("sys.stderr", err_buf):
+                        rc_ex = faba_cli.main(["probe", excluded, "--trial", "--body", "{}"])
+                self.assertEqual(rc_ex, 1)
+                self.assertIn("X-FABA-Trial: 1", err_buf.getvalue())
+
+        # 2. New ZIP products (/lumen-isle-v1, /cipher-isle-v1, /abstention-lora-v1) infer product_id & save ZIP cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            fake_sig = base64.b64encode(b'{"x402Version":2,"zip":true}').decode("ascii")
+            for idx, (ep, amt) in enumerate((
+                ("/lumen-isle-v1", "10000"),
+                ("/cipher-isle-v1", "10000"),
+                ("/abstention-lora-v1", "5000000"),
+            )):
+                out_zip = Path(tmp) / f"{ep.lstrip('/')}.zip"
+                expected_pid = ep.lstrip("/")
+
+                def _make_zip_http(expected_amount: str, expected_id: str):
+                    def _fn(method, path, body=None, headers=None):
+                        self.assertEqual(body, {"product_id": expected_id})
+                        if "PAYMENT-SIGNATURE" not in (headers or {}):
+                            return _mock_402_challenge(path, amount=expected_amount)
+                        return (
+                            200,
+                            {
+                                "Content-Type": "application/zip",
+                                "FABA-DOWNLOAD-RECEIPT": base64.b64encode(b'{"ok":true}').decode("ascii"),
+                            },
+                            b"PK\x03\x04" + expected_id.encode("ascii"),
+                        )
+                    return _fn
+
+                with mock.patch.dict(os.environ, {"FABA_PRIVATE_KEY": "0x" + "55" * 32}, clear=False):
+                    with mock.patch.object(faba_cli, "http_json", side_effect=_make_zip_http(amt, expected_pid)):
+                        with mock.patch.object(faba_cli, "sign_x402_challenge", return_value=fake_sig):
+                            rc_z = faba_cli.main([
+                                "buy",
+                                ep,
+                                "--operation-id",
+                                f"zip-op-{idx}",
+                                "--out",
+                                str(out_zip),
+                                "--state-dir",
+                                str(state_dir),
+                            ])
+                self.assertEqual(rc_z, 0)
+                self.assertEqual(out_zip.read_bytes(), b"PK\x03\x04" + expected_pid.encode("ascii"))
+
 
 if __name__ == "__main__":
     unittest.main()

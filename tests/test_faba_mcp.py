@@ -40,8 +40,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.5.0")
-        self.assertEqual(faba_mcp.VERSION, "1.5.0")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.6.0")
+        self.assertEqual(faba_mcp.VERSION, "1.6.0")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)
@@ -49,6 +49,11 @@ class TestFabaMcpStdio(unittest.TestCase):
         expected = {
             "faba_catalog",
             "faba_instant_apis",
+            "faba_clean_contacts",
+            "faba_check_rules",
+            "faba_page_to_markdown",
+            "faba_check_url",
+            "faba_inspect_dns_tls",
             "faba_gauntlet_leaderboard",
             "faba_agent_gauntlet",
             "faba_preview_quantum_crossover",
@@ -64,12 +69,30 @@ class TestFabaMcpStdio(unittest.TestCase):
             "faba_replay_guide",
         }
         self.assertEqual(set(tools_by_name.keys()), expected)
-        self.assertEqual(len(tools_by_name), 15)
-        # faba_probe_402 supports bare empty POST probes (body_json optional)
+        self.assertEqual(len(tools_by_name), 20)
+        # faba_probe_402 supports bare empty POST probes (body_json optional) and trial=true
         self.assertEqual(tools_by_name["faba_probe_402"]["inputSchema"]["required"], ["path"])
-        # faba_instant_apis documents all 12 instant $0.01 JSON endpoints
+        self.assertIn("trial", tools_by_name["faba_probe_402"]["inputSchema"]["properties"])
+        # Write-state faba_agent_gauntlet MUST NOT expose trial parameter
+        self.assertNotIn("trial", tools_by_name["faba_agent_gauntlet"]["inputSchema"]["properties"])
+        # All 5 new sub-cent tools + faba_quantum_cert expose trial parameter
+        for tname in (
+            "faba_clean_contacts",
+            "faba_check_rules",
+            "faba_page_to_markdown",
+            "faba_check_url",
+            "faba_inspect_dns_tls",
+            "faba_quantum_cert",
+        ):
+            self.assertIn("trial", tools_by_name[tname]["inputSchema"]["properties"])
+        # faba_instant_apis documents all 17 instant Base-USDC JSON endpoints
         desc = tools_by_name["faba_instant_apis"]["description"]
         for ep in (
+            "/api/contact-clean-v1",
+            "/api/rules-check-v1",
+            "/api/page-md-v1",
+            "/api/url-check-v1",
+            "/api/dns-tls-v1",
             "/api/pqc-audit-v1",
             "/api/proofcert-verify-v1",
             "/api/trapbench-verify-v1",
@@ -103,7 +126,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             timeout=15,
             check=True,
         )
-        self.assertIn("1.5.0", ver.stdout)
+        self.assertIn("1.6.0", ver.stdout)
 
     def test_instant_apis_and_bare_probe_mocked(self) -> None:
         fake_catalog = {
@@ -263,12 +286,15 @@ class TestFabaMcpStdio(unittest.TestCase):
 
         # Replay guide default and tailored mode
         guide_default = json.loads(faba_mcp.call_tool("faba_replay_guide", {}))
-        self.assertEqual(guide_default["version"], "1.5.0")
+        self.assertEqual(guide_default["version"], "1.6.0")
         self.assertEqual(guide_default["remote_mcp"]["url"], "https://fabair-agents.com/mcp")
         self.assertEqual(guide_default["remote_mcp"]["transport"], "streamable-http")
-        self.assertEqual(guide_default["remote_mcp"]["tools_count"], 18)
+        self.assertEqual(guide_default["remote_mcp"]["tools_count"], 23)
         self.assertEqual(guide_default["remote_mcp"]["free_tools_count"], 6)
-        self.assertEqual(guide_default["remote_mcp"]["paid_tools_count"], 12)
+        self.assertEqual(guide_default["remote_mcp"]["paid_tools_count"], 17)
+        self.assertEqual(guide_default["remote_mcp"]["free_trial"]["header"], "X-FABA-Trial: 1")
+        self.assertEqual(guide_default["remote_mcp"]["free_trial"]["daily_limit"], 3)
+        self.assertEqual(guide_default["remote_mcp"]["free_trial"]["eligible_endpoints"], 15)
         self.assertEqual(guide_default["network_pins"]["network"], "eip155:8453")
         self.assertIn("faba-cli replay", guide_default["cli_commands"]["replay_pending"])
         self.assertTrue(guide_default["reference_script_url"].endswith("/tools/x402_idempotent_replay_example.py"))
@@ -568,10 +594,172 @@ class TestFabaMcpStdio(unittest.TestCase):
             self.assertEqual(rc2, 0)
             self.assertEqual(len(json.loads(buf2.getvalue())["traps"]), 5)
 
-    def test_v150_packaging_metadata_server_json_and_marketing_hold(self) -> None:
+    def test_v160_five_subcent_utilities_and_trial_mode_mocked(self) -> None:
+        # 1. _validate_server_url SSRF / origin safeguard
+        self.assertEqual(faba_mcp._validate_server_url("https://fabair-agents.com/"), "https://fabair-agents.com")
+        self.assertEqual(faba_mcp._validate_server_url("http://127.0.0.1:8770/"), "http://127.0.0.1:8770")
+        with self.assertRaises(ValueError):
+            faba_mcp._validate_server_url("http://evil.example.com")
+        with self.assertRaises(ValueError):
+            faba_mcp._validate_server_url("file:///etc/passwd")
+
+        # 2. Strict client-side rejections BEFORE any HTTP call
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_clean_contacts", {})  # neither contacts nor csv
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_clean_contacts",
+                {"contacts": [{"email": "a@example.com"}], "csv": "email\na@example.com\n"},
+            )
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_check_rules", {"rule_pack": "bad_pack", "content": "hi"})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_check_rules", {"rule_pack": "custom", "content": "hi"})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_page_to_markdown", {"url": "ftp://example.com"})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_page_to_markdown", {"url": "https://example.com", "max_chars": True})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_check_url", {"url": "javascript:alert(1)"})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_inspect_dns_tls", {"domain": "https://example.com"})
+        # Write-state endpoints strictly excluded from trial=true!
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_probe_402",
+                {"path": "/api/board-post-v1", "body_json": {"action": "create_thread"}, "trial": True},
+            )
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_probe_402",
+                {"path": "/api/agent-gauntlet-v1", "body_json": {"answers": {}}, "trial": True},
+            )
+
+        calls = []
+
+        def fake_http(method, path, body=None, headers=None):
+            hdrs = dict(headers or {})
+            calls.append((method, path, hdrs, body))
+            amounts = {
+                "/api/contact-clean-v1": "5000",
+                "/api/rules-check-v1": "2000",
+                "/api/page-md-v1": "2000",
+                "/api/url-check-v1": "1000",
+                "/api/dns-tls-v1": "1000",
+                "/api/quantum-cert-v1": "10000",
+                "/api/pqc-audit-v1": "10000",
+            }
+            amt = amounts[path]
+            if hdrs.get("X-FABA-Trial") == "1":
+                self.assertNotIn("PAYMENT-SIGNATURE", hdrs)
+                return (
+                    200,
+                    {"Content-Type": "application/json", "X-FABA-Trial-Remaining": "2"},
+                    json.dumps({"mode": "free_trial", "path": path, "result": {"ok": True}}).encode("utf-8"),
+                )
+            if hdrs.get("PAYMENT-SIGNATURE"):
+                self.assertNotIn("X-FABA-Trial", hdrs)
+                return (
+                    200,
+                    {"Content-Type": "application/json"},
+                    json.dumps({"product_id": path, "receipt_sha256": "c" * 64, "result": {"ok": True}}).encode("utf-8"),
+                )
+            ch = {
+                "x402Version": 2,
+                "accepts": [{"scheme": "exact", "network": "eip155:8453", "amount": amt}],
+            }
+            pr = base64.b64encode(json.dumps(ch).encode("utf-8")).decode("ascii")
+            return 402, {"PAYMENT-REQUIRED": pr}, json.dumps(ch).encode("utf-8")
+
+        tool_samples = [
+            ("faba_clean_contacts", "/api/contact-clean-v1", "5000", {"contacts": [{"name": "jane doe", "email": "jane@gmial.com"}], "verify_domains": False}),
+            ("faba_check_rules", "/api/rules-check-v1", "2000", {"rule_pack": "x_post", "content": "Hello FABA"}),
+            ("faba_page_to_markdown", "/api/page-md-v1", "2000", {"url": "https://example.com/", "max_chars": 4000}),
+            ("faba_check_url", "/api/url-check-v1", "1000", {"url": "https://example.com/"}),
+            ("faba_inspect_dns_tls", "/api/dns-tls-v1", "1000", {"domain": "example.com"}),
+        ]
+
+        with mock.patch.object(faba_mcp, "_http", side_effect=fake_http):
+            for tname, exp_path, exp_amt, base_args in tool_samples:
+                # A. Free 402 probe
+                probe = json.loads(faba_mcp.call_tool(tname, dict(base_args)))
+                self.assertEqual(probe["mode"], "free_pre_payment_probe")
+                self.assertEqual(probe["http_status"], 402)
+                self.assertEqual(probe["payment_required"]["accepts"][0]["amount"], exp_amt)
+                self.assertIn("X-FABA-Trial: 1", probe["free_trial_hint"])
+
+                # B. trial=True sends X-FABA-Trial: 1 and returns 200 free_trial
+                tr_args = dict(base_args, trial=True)
+                tr = json.loads(faba_mcp.call_tool(tname, tr_args))
+                self.assertEqual(tr["mode"], "free_trial")
+                self.assertEqual(tr["http_status"], 200)
+                self.assertEqual(tr["trial_remaining"], 2)
+                self.assertEqual(calls[-1][1], exp_path)
+                self.assertEqual(calls[-1][2].get("X-FABA-Trial"), "1")
+
+            # C. trial=True MUST NOT override payment_signature (paid path wins & locks ReceiptLedger!)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                paid = json.loads(
+                    faba_mcp.call_tool(
+                        "faba_clean_contacts",
+                        {
+                            "contacts": [{"name": "jane doe", "email": "jane@gmial.com"}],
+                            "verify_domains": False,
+                            "trial": True,
+                            "payment_signature": base64.b64encode(b'{"x402Version":2}').decode("ascii"),
+                            "operation_id": "cc-paid-over-trial-1",
+                            "state_dir": tmpdir,
+                        },
+                    )
+                )
+                self.assertEqual(paid["http_status"], 200)
+                self.assertIn("PAYMENT-SIGNATURE", calls[-1][2])
+                self.assertNotIn("X-FABA-Trial", calls[-1][2])
+
+                # Re-running committed operation_id blocked by ReceiptLedger
+                blocked = json.loads(
+                    faba_mcp.call_tool(
+                        "faba_clean_contacts",
+                        {
+                            "contacts": [{"name": "jane doe", "email": "jane@gmial.com"}],
+                            "verify_domains": False,
+                            "payment_signature": base64.b64encode(b'{"x402Version":2}').decode("ascii"),
+                            "operation_id": "cc-paid-over-trial-1",
+                            "state_dir": tmpdir,
+                        },
+                    )
+                )
+                self.assertTrue(blocked["blocked"])
+
+            # D. faba_quantum_cert & faba_probe_402 trial=True support for other read/compute APIs
+            q_tr = json.loads(
+                faba_mcp.call_tool(
+                    "faba_quantum_cert",
+                    {"mode": "ft_resource_crossover", "submode": "certq_mat", "profile_id": "S2", "trial": True},
+                )
+            )
+            self.assertEqual(q_tr["mode"], "free_trial")
+            self.assertEqual(q_tr["http_status"], 200)
+
+            p_tr = json.loads(
+                faba_mcp.call_tool(
+                    "faba_probe_402",
+                    {
+                        "path": "/api/pqc-audit-v1",
+                        "body_json": {"files": [{"path": "sshd_config", "content": "Ciphers aes256-gcm@openssh.com"}]},
+                        "trial": True,
+                    },
+                )
+            )
+            self.assertEqual(p_tr["mode"], "free_trial")
+            self.assertEqual(p_tr["http_status"], 200)
+            self.assertEqual(p_tr["trial_remaining"], 2)
+
+    def test_v160_packaging_metadata_server_json_and_marketing_hold(self) -> None:
         server_doc = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
-        self.assertEqual(server_doc["version"], "1.5.0")
-        self.assertEqual(server_doc["packages"][0]["version"], "1.5.0")
+        self.assertEqual(server_doc["version"], "1.6.0")
+        self.assertEqual(server_doc["packages"][0]["version"], "1.6.0")
+        self.assertGreaterEqual(len(server_doc["description"]), 1)
         self.assertLessEqual(
             len(server_doc["description"]),
             100,
@@ -580,25 +768,28 @@ class TestFabaMcpStdio(unittest.TestCase):
         self.assertEqual(server_doc["remotes"][0]["url"], "https://fabair-agents.com/mcp")
 
         pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "1.5.0"', pyproject_text)
+        self.assertIn('version = "1.6.0"', pyproject_text)
         skill_text = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("version: 1.5.0", skill_text)
-        self.assertEqual(faba_mcp.VERSION, "1.5.0")
-        self.assertEqual(faba_cli.VERSION, "1.5.0")
+        self.assertIn("version: 1.6.0", skill_text)
+        self.assertEqual(faba_mcp.VERSION, "1.6.0")
+        self.assertEqual(faba_cli.VERSION, "1.6.0")
 
-        # Keep public package strictly Base-USDC x402 v2 only (no alternate fiat rails advertised)
-        forbidden_tokens = ("str" + "ipe", "credit " + "card", "prepaid " + "api key")
+        # Keep entire public package strictly Base-USDC x402 v2 only (no alternate fiat rails advertised)
+        forbidden_tokens = ("str" + "ipe", "credit " + "card", "prepaid " + "api key", "prepaid " + "credit")
         for rel in (
             "README.md",
             "SKILL.md",
             "server.json",
             "pyproject.toml",
+            "glama.json",
+            "smithery.yaml",
             "faba_mcp_pkg/faba_mcp.py",
             "faba_mcp_pkg/faba_cli.py",
+            "faba_mcp_pkg/receipt_ledger.py",
         ):
             content_lower = (REPO_ROOT / rel).read_text(encoding="utf-8").lower()
             for tok in forbidden_tokens:
-                self.assertNotIn(tok, content_lower, f"Unexpected non-x402 rail mention in {rel}")
+                self.assertNotIn(tok, content_lower, f"Unexpected non-x402 rail mention {tok!r} in {rel}")
 
 
 if __name__ == "__main__":

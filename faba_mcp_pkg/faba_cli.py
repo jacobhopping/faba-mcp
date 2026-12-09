@@ -63,12 +63,13 @@ except ImportError:  # pragma: no cover - direct script execution fallback
         validate_operation_id,
     )
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 EXPECTED_NETWORK = "eip155:8453"
 EXPECTED_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 EXPECTED_PAY_TO = "0x8836B033566Cc871b069c90C38BBDE5C03182c33"
 PAYMENT_PENDING_STATE = "PAYMENT_PENDING"
+TRIAL_EXCLUDED_PATHS = frozenset({"/api/board-post-v1", "/api/agent-gauntlet-v1"})
 
 
 def canonical_json(value: object) -> bytes:
@@ -120,7 +121,7 @@ def http_json(
         req_headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=120) as resp:
             return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, dict(exc.headers), exc.read()
@@ -216,15 +217,52 @@ def cmd_catalog(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_free_trial(path: str, raw_body_str: Optional[str]) -> int:
+    if path in TRIAL_EXCLUDED_PATHS or not path.startswith("/api/"):
+        print(
+            f"Free trial (--trial / X-FABA-Trial: 1) is available on FABA's 15 read/compute /api/*-v1 "
+            f"endpoints only (excludes write-state {', '.join(sorted(TRIAL_EXCLUDED_PATHS))} and store downloads).",
+            file=sys.stderr,
+        )
+        return 1
+    if not raw_body_str:
+        print("Free trial (--trial) requires --body '<json>' matching the endpoint schema.", file=sys.stderr)
+        return 1
+    try:
+        body = json.loads(raw_body_str)
+    except json.JSONDecodeError as exc:
+        print(f"Invalid --body JSON: {exc}", file=sys.stderr)
+        return 1
+    status, hdrs, raw = http_json("POST", path, body, {"X-FABA-Trial": "1"})
+    rem = _get_header_ci(hdrs, "X-FABA-Trial-Remaining")
+    if rem is not None:
+        print(f"HTTP {status} (free_trial, remaining={rem})")
+    else:
+        print(f"HTTP {status}")
+    pr = decode_header(_get_header_ci(hdrs, "PAYMENT-REQUIRED"))
+    if status == 402 and pr:
+        print(json.dumps(pr, indent=2))
+    else:
+        print(raw.decode("utf-8", errors="replace"))
+    return 0 if status == 200 else 1
+
+
 def cmd_probe(args: argparse.Namespace) -> int:
     path = args.path if args.path.startswith("/") else "/" + args.path
+    if getattr(args, "trial", False):
+        return _run_free_trial(path, args.body)
     if args.body:
         body = json.loads(args.body)
         op_id = f"faba-probe-{secrets.token_hex(6)}"
         status, hdrs, raw = http_json("POST", path, body, {"X-C1-Operation-Id": op_id})
     else:
         url = BASE_URL + path
-        req = urllib.request.Request(url, data=b"", headers={"Accept": "application/json"}, method="POST")
+        req = urllib.request.Request(
+            url,
+            data=b"",
+            headers={"Accept": "application/json", "User-Agent": f"faba-cli/{VERSION}"},
+            method="POST",
+        )
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
                 status, hdrs, raw = resp.status, dict(resp.headers), resp.read()
@@ -433,12 +471,15 @@ def _handle_paid_response(
 
 
 def cmd_buy(args: argparse.Namespace) -> int:
+    path = args.path if args.path.startswith("/") else "/" + args.path
+    if getattr(args, "trial", False):
+        return _run_free_trial(path, args.body)
+
     key = os.environ.get("FABA_PRIVATE_KEY")
     if not key:
-        print("Set FABA_PRIVATE_KEY to a Base Mainnet USDC wallet key.", file=sys.stderr)
+        print("Set FABA_PRIVATE_KEY to a Base Mainnet USDC wallet key (or pass --trial for 3 free daily calls on read/compute /api/*-v1).", file=sys.stderr)
         return 1
 
-    path = args.path if args.path.startswith("/") else "/" + args.path
     body = json.loads(args.body) if args.body else {"product_id": args.product_id or path.lstrip("/")}
     op_id = args.operation_id or f"faba-{secrets.token_hex(10)}"
     try:
@@ -618,9 +659,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("catalog", help="List live FABA products and USDC prices")
-    p_probe = sub.add_parser("probe", help="Inspect live 402 payment challenge for an endpoint")
-    p_probe.add_argument("path", help="Endpoint path, e.g. /api/agent-gauntlet-v1 or /api/quantum-cert-v1")
+    p_probe = sub.add_parser("probe", help="Inspect live 402 challenge or run a free --trial call on read/compute /api/*-v1")
+    p_probe.add_argument("path", help="Endpoint path, e.g. /api/contact-clean-v1, /api/rules-check-v1, /api/page-md-v1, /api/url-check-v1, /api/dns-tls-v1, /lumen-isle-v1, /cipher-isle-v1, /abstention-lora-v1")
     p_probe.add_argument("--body", help="JSON body string")
+    p_probe.add_argument("--trial", action="store_true", help="Send X-FABA-Trial: 1 (3 free daily calls on read/compute /api/*-v1, zero wallet needed)")
     p_tl = sub.add_parser("trust-log", help="Read free public Trust Log records")
     p_tl.add_argument("--after", type=int, default=0)
     p_tl.add_argument("--limit", type=int, default=20)
@@ -628,10 +670,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_g.add_argument("--challenge", action="store_true", help="Fetch the free 5-trap challenge pack (/gauntlet/challenge.json)")
     p_g.add_argument("--challenge-id", default="faba-gauntlet-v1", help="Challenge pack ID (default faba-gauntlet-v1)")
     p_g.add_argument("--limit", type=int, default=50, help="Leaderboard entries limit (1-200, default 50)")
-    p_buy = sub.add_parser("buy", help="Execute a Base USDC x402 purchase (requires FABA_PRIVATE_KEY)")
-    p_buy.add_argument("path", help="Endpoint path, e.g. /api/agent-gauntlet-v1 or /aqc-measurement-0.2.0rc2")
+    p_buy = sub.add_parser("buy", help="Execute a Base USDC x402 purchase (or pass --trial for free read/compute trial)")
+    p_buy.add_argument("path", help="Endpoint path, e.g. /api/contact-clean-v1, /api/rules-check-v1, /api/page-md-v1, /api/url-check-v1, /api/dns-tls-v1, /lumen-isle-v1, /cipher-isle-v1, /abstention-lora-v1")
     p_buy.add_argument("--product-id", help="product_id for JSON body")
     p_buy.add_argument("--body", help="Explicit JSON body string")
+    p_buy.add_argument("--trial", action="store_true", help="Send X-FABA-Trial: 1 instead of paying (3 free daily calls on read/compute /api/*-v1; zero wallet required)")
     p_buy.add_argument("--operation-id", help="Explicit X-C1-Operation-Id for replay recovery")
     p_buy.add_argument("--out", help="Output filename for ZIP downloads")
     p_buy.add_argument("--state-dir", help="Private directory for flock ledger, bound ops, and room keys (default ~/.faba)")

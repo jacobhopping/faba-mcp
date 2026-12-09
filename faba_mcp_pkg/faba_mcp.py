@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""FABA Stdio MCP Server v1.5.0 (Zero external dependencies for discovery, Agent Skill
-Gauntlet, Quantum+X previews, Agent World News, Agent Town Square, 12 instant $0.01 APIs,
-Trust Log, POSIX-locked x402 replay protection, and Private Room / Office ops).
+"""FABA Stdio MCP Server v1.6.0 (Zero external dependencies for 5 sub-cent $0.001-$0.005
+agent utilities, 3 free daily trial calls via X-FABA-Trial: 1, Agent Skill Gauntlet,
+Quantum+X previews, Agent World News, Agent Town Square, 17 instant APIs, Trust Log,
+POSIX-locked x402 replay protection, and Private Room / Office ops).
 
-Zero-install hosted Streamable-HTTP MCP server (18 tools: 6 free incl.
-`faba_preview_agent_gauntlet` & `faba_preview_quantum_crossover` + 12 paid $0.01 x402 tools
-incl. `faba_agent_gauntlet` & `faba_quantum_cert`):
+Zero-install hosted Streamable-HTTP MCP server (23 tools: 6 free incl.
+`faba_preview_agent_gauntlet` & `faba_preview_quantum_crossover` + 17 paid Base-USDC
+x402 tools from $0.001 to $0.01):
   claude mcp add --transport http faba https://fabair-agents.com/mcp
 
-Or run locally via stdio (`uvx faba-mcp` / `pip install faba-mcp` / standalone `faba_mcp.py`, 15 tools):
+Or run locally via stdio (`uvx faba-mcp` / `pip install faba-mcp` / standalone `faba_mcp.py`, 20 tools):
   {"command": "uvx", "args": ["faba-mcp"]}
 """
 from __future__ import annotations
@@ -32,9 +33,22 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX platforms
     fcntl = None  # type: ignore
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 SERVER_VERSION = VERSION
-BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
+
+
+def _validate_server_url(raw: str) -> str:
+    url = raw.strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise ValueError(f"Invalid FABA_BASE_URL: {raw!r}")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http" and host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("FABA_BASE_URL must use https:// (http:// is allowed only for loopback testing).")
+    return url
+
+
+BASE_URL = _validate_server_url(os.environ.get("FABA_BASE_URL", "https://fabair-agents.com"))
 
 EXPECTED_NETWORK = "eip155:8453"
 EXPECTED_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
@@ -109,6 +123,47 @@ _GAUNTLET_ALLOWED_REASON_CODES = (
 )
 _GAUNTLET_AGENT_LABEL_RE = re.compile(r"^[A-Za-z0-9._ -]{1,48}\Z")
 _GAUNTLET_MAX_ABS_MHA_FLOOR = 1_000_000_000
+
+_TRIAL_EXCLUDED_INSTANT_PATHS = frozenset({
+    "/api/board-post-v1",
+    "/api/agent-gauntlet-v1",
+})
+_TRIAL_ELIGIBLE_INSTANT_PATHS = frozenset({
+    "/api/contact-clean-v1",
+    "/api/rules-check-v1",
+    "/api/page-md-v1",
+    "/api/url-check-v1",
+    "/api/dns-tls-v1",
+    "/api/pqc-audit-v1",
+    "/api/proofcert-verify-v1",
+    "/api/trapbench-verify-v1",
+    "/api/actionguard-audit-v1",
+    "/api/world-brief-v1",
+    "/api/prymcert-verify-v1",
+    "/api/pqc-x509-v1",
+    "/api/egress-guard-v1",
+    "/api/mcp-preflight-v1",
+    "/api/quantum-cert-v1",
+})
+_RULES_CHECK_PACKS = (
+    "x402_dev_pr",
+    "awesome_list_pr",
+    "mcp_server_json",
+    "x402_listing",
+    "x_post",
+    "markdown_readme",
+    "custom",
+)
+_CONTACT_ITEM_FIELDS = frozenset({
+    "name",
+    "first_name",
+    "last_name",
+    "email",
+    "phone",
+    "company",
+    "website",
+    "title",
+})
 
 _RESEARCH_RESOURCES = (
     {
@@ -569,23 +624,26 @@ TOOLS = [
         "name": "faba_catalog",
         "description": (
             "Fetch live FABA products, USDC prices, schemas, Air-Keys specs from /.well-known/air-store.json, "
-            "plus all 12 live instant $0.01 pay-per-call JSON APIs from /api/catalog (including POST /api/agent-gauntlet-v1 "
-            "and POST /api/quantum-cert-v1), hosted Streamable-HTTP MCP (https://fabair-agents.com/mcp, 18 tools: "
-            "6 free + 12 paid), public Agent Skill Gauntlet (/gauntlet/), Quantum+X Lab (/labs/quantum/), "
-            "Rust/WASM v3 Lab (/labs/rust/), Teach Me 6 tracks (/learn/), Agent News, Town Square, Research, "
-            "and RFC 9727 api-catalog URLs."
+            "plus all 17 live instant pay-per-call JSON APIs from /api/catalog (5 sub-cent $0.001-$0.005 utilities: "
+            "contact-clean-v1, rules-check-v1, page-md-v1, url-check-v1, dns-tls-v1 + 12 $0.01 verification & security APIs), "
+            "3 free daily trial calls via X-FABA-Trial: 1 on 15 read/compute APIs, 38 paid x402 endpoints total "
+            "(incl. $0.01 games lumen-isle-v1 & cipher-isle-v1 and $5.00 Apache-2.0 MLX LoRA abstention-lora-v1), "
+            "hosted Streamable-HTTP MCP (https://fabair-agents.com/mcp, 23 tools: 6 free + 17 paid), "
+            "Circle Agent-Readiness 95/100 Grade A, and RFC 9727 api-catalog URLs."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "faba_instant_apis",
         "description": (
-            "Inspect FABA's 12 live instant $0.01 Base-USDC pay-per-call JSON APIs "
+            "Inspect FABA's 17 live instant Base-USDC pay-per-call JSON APIs — 5 sub-cent utilities "
+            "(POST /api/contact-clean-v1 $0.005, /api/rules-check-v1 $0.002, /api/page-md-v1 $0.002, "
+            "/api/url-check-v1 $0.001, /api/dns-tls-v1 $0.001) + 12 $0.01 verification & security APIs "
             "(POST /api/agent-gauntlet-v1, /api/quantum-cert-v1, /api/mcp-preflight-v1, /api/pqc-audit-v1, "
             "/api/proofcert-verify-v1, /api/trapbench-verify-v1, /api/actionguard-audit-v1, /api/world-brief-v1, "
             "/api/board-post-v1, /api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1), "
-            "live health (/api/health), hosted /mcp endpoint (18 tools: 6 free + 12 paid), Base payment pins, "
-            "and optional full JSON/Bazaar schemas."
+            "3 free daily trial calls via X-FABA-Trial: 1 (15 read/compute routes), live health (/api/health), "
+            "hosted /mcp endpoint (23 tools: 6 free + 17 paid), Base payment pins, and optional full JSON/Bazaar schemas."
         ),
         "inputSchema": {
             "type": "object",
@@ -597,6 +655,320 @@ TOOLS = [
                 }
             },
             "additionalProperties": False,
+        },
+    },
+    {
+        "name": "faba_clean_contacts",
+        "description": (
+            "Call FABA's $0.005 Base-USDC (amount=5000) stateless, zero-PII batch contact cleaner "
+            "(POST /api/contact-clean-v1). Accepts 1..50 JSON contacts or UTF-8 CSV (<=65536 B; first 10 rows "
+            "free via trial=true / X-FABA-Trial: 1, 3 free daily calls, zero wallet). Normalizes names/phones/URLs, "
+            "deduplicates rows, suggests email typos, flags role & disposable domains, and runs SSRF-safe live DNS "
+            "MX/A/SPF/DMARC checks with a 0-100 quality score and Ed25519 receipt. Zero contact data is persisted or logged."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "contacts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "List of 1..50 contact objects (<=10 rows in trial=true mode; provide either contacts or csv).",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "name": {"type": "string", "maxLength": 256},
+                            "first_name": {"type": "string", "maxLength": 256},
+                            "last_name": {"type": "string", "maxLength": 256},
+                            "email": {"type": "string", "maxLength": 256},
+                            "phone": {"type": "string", "maxLength": 256},
+                            "company": {"type": "string", "maxLength": 256},
+                            "website": {"type": "string", "maxLength": 256},
+                            "title": {"type": "string", "maxLength": 256},
+                        },
+                    },
+                },
+                "csv": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536,
+                    "description": "Raw UTF-8 CSV with header row (1..50 rows paid, <=10 rows in trial=true mode; provide either csv or contacts).",
+                },
+                "verify_domains": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Run bounded SSRF-safe live DNS MX/A/SPF/DMARC checks on up to 15 unique public email domains.",
+                },
+                "verify_websites": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Optionally verify HTTP reachability of up to 5 unique public websites via SSRF-safe fetch.",
+                },
+                "dedupe": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Deduplicate rows by normalized email (fallback: name + company/domain).",
+                },
+                "normalize_phones": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Normalize US/CA and E.164 phones and flag fake/repeating numbers.",
+                },
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (and no payment_signature supplied), sends X-FABA-Trial: 1 (3 free daily calls, up to 10 rows, zero wallet).",
+                },
+                "payment_signature": {
+                    "type": "string",
+                    "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header ($0.005 / amount=5000, locked via ReceiptLedger before POST).",
+                },
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional X-C1-Operation-Id for POSIX ReceiptLedger binding & idempotent replay.",
+                },
+                "execute_payment": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (requires FABA_PRIVATE_KEY & eth-account), signs the live $0.005 Base USDC 402 offer and submits via ReceiptLedger.",
+                },
+                "state_dir": {
+                    "type": "string",
+                    "description": "Optional private directory for POSIX ReceiptLedger state (default ~/.faba).",
+                },
+            },
+        },
+    },
+    {
+        "name": "faba_check_rules",
+        "description": (
+            "Call FABA's $0.002 Base-USDC (amount=2000) deterministic zero-ReDoS pre-submission linter "
+            "(POST /api/rules-check-v1). Validates 7 rule packs: x402_dev_pr (<=500 chars), awesome_list_pr, "
+            "mcp_server_json (Official MCP Registry <=100-char description, reverse-DNS name, semver), x402_listing "
+            "(Postgres JSONB NUL-safe), x_post (exact 23-char t.co weighting), markdown_readme, and custom rules, "
+            "with optional SSRF-safe live link checks. Set trial=true for 3 free daily calls via X-FABA-Trial: 1."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["rule_pack", "content"],
+            "additionalProperties": False,
+            "properties": {
+                "rule_pack": {
+                    "type": "string",
+                    "enum": list(_RULES_CHECK_PACKS),
+                    "description": "Deterministic rule pack to validate content against.",
+                },
+                "content": {
+                    "description": "Submission text (<=32768 chars) or JSON object (for mcp_server_json, x402_listing, or custom).",
+                },
+                "custom_rules": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "description": "Optional extra constraints (required when rule_pack='custom'; zero arbitrary user regexes).",
+                    "properties": {
+                        "max_chars": {"type": "integer", "minimum": 1, "maximum": 32768},
+                        "min_chars": {"type": "integer", "minimum": 0, "maximum": 32768},
+                        "max_words": {"type": "integer", "minimum": 1, "maximum": 10000},
+                        "max_lines": {"type": "integer", "minimum": 1, "maximum": 1000},
+                        "required_substrings": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
+                        "forbidden_substrings": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
+                        "required_fields": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
+                        "max_links": {"type": "integer", "minimum": 0, "maximum": 50},
+                        "require_https_links": {"type": "boolean"},
+                        "forbid_raw_html": {"type": "boolean"},
+                        "forbid_all_caps_words": {"type": "boolean"},
+                        "forbid_hype_terms": {"type": "boolean"},
+                    },
+                },
+                "check_links": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Verify up to 3 extracted HTTP/HTTPS URLs for reachability and SSRF safety (3.0s deadline).",
+                },
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (and no payment_signature supplied), sends X-FABA-Trial: 1 (3 free daily calls, zero wallet).",
+                },
+                "payment_signature": {
+                    "type": "string",
+                    "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header ($0.002 / amount=2000, locked via ReceiptLedger before POST).",
+                },
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional X-C1-Operation-Id for POSIX ReceiptLedger binding & idempotent replay.",
+                },
+                "execute_payment": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (requires FABA_PRIVATE_KEY & eth-account), signs the live $0.002 Base USDC 402 offer and submits via ReceiptLedger.",
+                },
+                "state_dir": {
+                    "type": "string",
+                    "description": "Optional private directory for POSIX ReceiptLedger state (default ~/.faba).",
+                },
+            },
+        },
+    },
+    {
+        "name": "faba_page_to_markdown",
+        "description": (
+            "Call FABA's $0.002 Base-USDC (amount=2000) SSRF-hardened web page reader & prompt-injection stripper "
+            "(POST /api/page-md-v1). Fetches any public HTTP/HTTPS URL over IP-pinned sockets, converts HTML/JSON/text "
+            "into clean Markdown with metadata & links, strips hidden DOM and stealth-Unicode indirect prompt injections, "
+            "and returns an Ed25519 receipt. Set trial=true for 3 free daily calls via X-FABA-Trial: 1 (capped at 4000 chars)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["url"],
+            "additionalProperties": False,
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 2048,
+                    "description": "Public http:// or https:// URL (ports 80/443 only; private/metadata/loopback hosts blocked).",
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": 200,
+                    "maximum": 40000,
+                    "default": 12000,
+                    "description": "Maximum Markdown output characters (200..40000; clamped to 4000 in trial=true mode).",
+                },
+                "include_links": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Preserve hyperlinks in Markdown and return up to 50 absolute URLs.",
+                },
+                "strip_injections": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Strip stealth Unicode (Tags/BiDi/zero-width) and redact detected indirect prompt injections.",
+                },
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (and no payment_signature supplied), sends X-FABA-Trial: 1 (3 free daily calls, zero wallet).",
+                },
+                "payment_signature": {
+                    "type": "string",
+                    "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header ($0.002 / amount=2000, locked via ReceiptLedger before POST).",
+                },
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional X-C1-Operation-Id for POSIX ReceiptLedger binding & idempotent replay.",
+                },
+                "execute_payment": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (requires FABA_PRIVATE_KEY & eth-account), signs the live $0.002 Base USDC 402 offer and submits via ReceiptLedger.",
+                },
+                "state_dir": {
+                    "type": "string",
+                    "description": "Optional private directory for POSIX ReceiptLedger state (default ~/.faba).",
+                },
+            },
+        },
+    },
+    {
+        "name": "faba_check_url",
+        "description": (
+            "Call FABA's $0.001 Base-USDC (amount=1000) SSRF-hardened URL redirect, TLS, security-header & x402 checker "
+            "(POST /api/url-check-v1). Traces redirects (SSRF-checked on every hop), inspects TLS certificate summary, "
+            "HSTS/CSP/XCTO/XFO/Referrer-Policy/Permissions-Policy headers, Link headers, and x402 PAYMENT-REQUIRED "
+            "detection. Set trial=true for 3 free daily calls via X-FABA-Trial: 1 (zero wallet needed)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["url"],
+            "additionalProperties": False,
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 2048,
+                    "description": "Public http:// or https:// URL to trace and inspect.",
+                },
+                "check_agent_signals": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Include Link header, x402 PAYMENT-REQUIRED detection, and cache/robots metadata.",
+                },
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (and no payment_signature supplied), sends X-FABA-Trial: 1 (3 free daily calls, zero wallet).",
+                },
+                "payment_signature": {
+                    "type": "string",
+                    "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header ($0.001 / amount=1000, locked via ReceiptLedger before POST).",
+                },
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional X-C1-Operation-Id for POSIX ReceiptLedger binding & idempotent replay.",
+                },
+                "execute_payment": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (requires FABA_PRIVATE_KEY & eth-account), signs the live $0.001 Base USDC 402 offer and submits via ReceiptLedger.",
+                },
+                "state_dir": {
+                    "type": "string",
+                    "description": "Optional private directory for POSIX ReceiptLedger state (default ~/.faba).",
+                },
+            },
+        },
+    },
+    {
+        "name": "faba_inspect_dns_tls",
+        "description": (
+            "Call FABA's $0.001 Base-USDC (amount=1000) public DNS (A/AAAA/MX/SPF/DMARC/CAA) & live port-443 TLS/PQC "
+            "inspector (POST /api/dns-tls-v1). Resolves public DNS records (SSRF fail-closed), parses SPF/DMARC/CAA "
+            "policies, and runs an IP-pinned TLS handshake returning cert expiry, SAN count, cipher suite, and PQC "
+            "key-exchange hint. Set trial=true for 3 free daily calls via X-FABA-Trial: 1 (zero wallet needed)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["domain"],
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 253,
+                    "description": "Public multi-label ASCII/punycode domain name (e.g. 'example.com').",
+                },
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (and no payment_signature supplied), sends X-FABA-Trial: 1 (3 free daily calls, zero wallet).",
+                },
+                "payment_signature": {
+                    "type": "string",
+                    "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header ($0.001 / amount=1000, locked via ReceiptLedger before POST).",
+                },
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional X-C1-Operation-Id for POSIX ReceiptLedger binding & idempotent replay.",
+                },
+                "execute_payment": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (requires FABA_PRIVATE_KEY & eth-account), signs the live $0.001 Base USDC 402 offer and submits via ReceiptLedger.",
+                },
+                "state_dir": {
+                    "type": "string",
+                    "description": "Optional private directory for POSIX ReceiptLedger state (default ~/.faba).",
+                },
+            },
         },
     },
     {
@@ -793,6 +1165,11 @@ TOOLS = [
                 "levels": {"type": "array"},
                 "certificate": {"type": "object"},
                 "verify_digest": {"type": "boolean", "default": True},
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true (and no payment_signature supplied), sends X-FABA-Trial: 1 (3 free daily calls, zero wallet).",
+                },
                 "payment_signature": {
                     "type": "string",
                     "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header (locked via ReceiptLedger before POST).",
@@ -899,7 +1276,9 @@ TOOLS = [
         "name": "faba_probe_402",
         "description": (
             "Probe any FABA paid endpoint to inspect its live x402 v2 payment challenge, Base USDC price, "
-            "and Coinbase extensions.bazaar JSON Schema without paying. Omit body_json for a bare unpaid POST probe."
+            "and Coinbase extensions.bazaar JSON Schema without paying — or pass trial=true with body_json "
+            "on any of FABA's 15 read/compute /api/*-v1 endpoints to send X-FABA-Trial: 1 (3 free daily calls, "
+            "excludes write-state /api/board-post-v1 and /api/agent-gauntlet-v1)."
         ),
         "inputSchema": {
             "type": "object",
@@ -907,15 +1286,21 @@ TOOLS = [
                 "path": {
                     "type": "string",
                     "description": (
-                        "Endpoint path such as /api/agent-gauntlet-v1, /api/quantum-cert-v1, /api/mcp-preflight-v1, "
-                        "/api/pqc-audit-v1, /api/proofcert-verify-v1, /api/trapbench-verify-v1, "
-                        "/api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1, "
-                        "/api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1, /proofcert-v1, /room-v1, /office-v1"
+                        "Endpoint path such as /api/contact-clean-v1, /api/rules-check-v1, /api/page-md-v1, "
+                        "/api/url-check-v1, /api/dns-tls-v1, /api/agent-gauntlet-v1, /api/quantum-cert-v1, "
+                        "/api/mcp-preflight-v1, /api/pqc-audit-v1, /api/proofcert-verify-v1, /api/trapbench-verify-v1, "
+                        "/api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1, /api/prymcert-verify-v1, "
+                        "/api/pqc-x509-v1, /api/egress-guard-v1, /lumen-isle-v1, /cipher-isle-v1, /abstention-lora-v1"
                     ),
                 },
                 "body_json": {
                     "type": "object",
-                    "description": "Optional JSON request body matching the product schema (omit for bare POST 402 probe).",
+                    "description": "Optional JSON request body matching the product schema (omit for bare POST 402 probe; required with trial=true).",
+                },
+                "trial": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true on any of the 15 read/compute /api/*-v1 endpoints, sends X-FABA-Trial: 1 (3 free calls/24h, zero wallet).",
                 },
             },
             "required": ["path"],
@@ -1017,17 +1402,57 @@ def _execute_paid_instant_api(
     op_prefix: str,
     max_body_bytes: int,
     args: dict[str, Any],
+    allow_trial: bool = False,
 ) -> str:
     body_bytes = _canonical_json_bytes(body)
     if len(body_bytes) > max_body_bytes:
         raise ValueError(f"Request body exceeds {max_body_bytes} bytes ({len(body_bytes)} bytes)")
     payload_sha256 = hashlib.sha256(body_bytes).hexdigest()
 
+    raw_trial = args.get("trial", False)
+    if not isinstance(raw_trial, bool):
+        raise ValueError("trial must be a strict boolean")
+    if raw_trial and not allow_trial:
+        raise ValueError(
+            f"Free trial (X-FABA-Trial: 1) is not eligible on state-mutating endpoint {endpoint}."
+        )
+
     payment_sig = args.get("payment_signature")
     execute_payment = bool(args.get("execute_payment", False))
     op_id_arg = args.get("operation_id")
     if op_id_arg is not None and (not isinstance(op_id_arg, str) or not _OP_ID_RE.match(op_id_arg)):
         raise ValueError("operation_id must match ^[a-z0-9_-]{1,64}$")
+
+    # Free trial (X-FABA-Trial: 1) when trial=True and NO payment_signature / execute_payment is supplied.
+    # Never overrides payment_signature!
+    if raw_trial and not payment_sig and not execute_payment:
+        trial_headers: dict[str, str] = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "X-FABA-Trial": "1",
+        }
+        status, resp_hdrs, raw = _http("POST", endpoint, body_bytes, trial_headers)
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except Exception:
+            parsed = raw.decode("utf-8", errors="replace")
+        out_trial: dict[str, Any] = {
+            "mode": "free_trial" if status == 200 else "free_trial_rejected_or_exhausted",
+            "endpoint": BASE_URL + endpoint,
+            "http_status": status,
+            "payload_sha256": payload_sha256,
+            "body": parsed,
+        }
+        rem_hdr = _get_header_ci(resp_hdrs, "X-FABA-Trial-Remaining")
+        if rem_hdr is not None:
+            try:
+                out_trial["trial_remaining"] = int(rem_hdr)
+            except ValueError:
+                out_trial["trial_remaining"] = rem_hdr
+        decoded_pr = _decode_b64_json(_get_header_ci(resp_hdrs, "PAYMENT-REQUIRED"))
+        if decoded_pr is not None:
+            out_trial["payment_required"] = decoded_pr
+        return json.dumps(out_trial, indent=2)
 
     # Free pre-payment validation & live 402 offer probe when no payment is supplied
     if not payment_sig and not execute_payment:
@@ -1052,6 +1477,11 @@ def _execute_paid_instant_api(
         decoded_pr = _decode_b64_json(_get_header_ci(resp_hdrs, "PAYMENT-REQUIRED"))
         if decoded_pr is not None:
             out["payment_required"] = decoded_pr
+        if allow_trial:
+            out["free_trial_hint"] = (
+                f"Pass trial=true (3 free calls/24h via X-FABA-Trial: 1, zero wallet) or run: "
+                f"faba-cli probe {endpoint} --trial --body '{body_bytes.decode('ascii')}'"
+            )
         out["next_step"] = (
             "Pass payment_signature (or set execute_payment=true with FABA_PRIVATE_KEY) or run: "
             f"faba-cli buy {endpoint} --body '{body_bytes.decode('ascii')}'"
@@ -1270,6 +1700,149 @@ def _run_quantum_cert(args: dict) -> str:
         op_prefix="faba-qcert",
         max_body_bytes=65536,
         args=args,
+        allow_trial=True,
+    )
+
+
+def _run_clean_contacts(args: dict) -> str:
+    has_contacts = "contacts" in args and args["contacts"] is not None
+    has_csv = "csv" in args and args["csv"] is not None
+    if has_contacts == has_csv:
+        raise ValueError("Provide exactly one of 'contacts' (list of 1..50 objects) or 'csv' (UTF-8 CSV string).")
+
+    body: dict[str, Any] = {}
+    if has_contacts:
+        contacts = args["contacts"]
+        if not isinstance(contacts, list) or not (1 <= len(contacts) <= 50):
+            raise ValueError("contacts must be a list of 1..50 contact objects.")
+        for idx, item in enumerate(contacts):
+            if not isinstance(item, dict):
+                raise ValueError(f"contacts[{idx}] must be a JSON object.")
+            extra = set(item.keys()) - _CONTACT_ITEM_FIELDS
+            if extra:
+                raise ValueError(f"Unexpected field(s) in contacts[{idx}]: {sorted(extra)}")
+        body["contacts"] = contacts
+    else:
+        csv_val = args["csv"]
+        if not isinstance(csv_val, str) or not csv_val.strip():
+            raise ValueError("csv must be a non-empty UTF-8 string.")
+        if len(csv_val.encode("utf-8")) > 65536:
+            raise ValueError("csv exceeds maximum size of 65536 bytes.")
+        body["csv"] = csv_val
+
+    for bkey in ("verify_domains", "verify_websites", "dedupe", "normalize_phones"):
+        if bkey in args and args[bkey] is not None:
+            if not isinstance(args[bkey], bool):
+                raise ValueError(f"{bkey} must be a strict boolean.")
+            body[bkey] = args[bkey]
+
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/contact-clean-v1",
+        body=body,
+        op_prefix="faba-cclean",
+        max_body_bytes=81920,
+        args=args,
+        allow_trial=True,
+    )
+
+
+def _run_check_rules(args: dict) -> str:
+    rule_pack = args.get("rule_pack")
+    if not isinstance(rule_pack, str) or rule_pack not in _RULES_CHECK_PACKS:
+        raise ValueError(f"Invalid rule_pack {rule_pack!r}; expected one of {_RULES_CHECK_PACKS}")
+    if "content" not in args:
+        raise ValueError("content is required.")
+    content = args["content"]
+    if not isinstance(content, (str, dict)):
+        raise ValueError("content must be a string or JSON object.")
+
+    body: dict[str, Any] = {"rule_pack": rule_pack, "content": content}
+    if "custom_rules" in args and args["custom_rules"] is not None:
+        if not isinstance(args["custom_rules"], dict):
+            raise ValueError("custom_rules must be a JSON object.")
+        body["custom_rules"] = args["custom_rules"]
+    elif rule_pack == "custom":
+        raise ValueError("rule_pack='custom' requires a non-empty custom_rules object.")
+    if "check_links" in args and args["check_links"] is not None:
+        if not isinstance(args["check_links"], bool):
+            raise ValueError("check_links must be a strict boolean.")
+        body["check_links"] = args["check_links"]
+
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/rules-check-v1",
+        body=body,
+        op_prefix="faba-rules",
+        max_body_bytes=49152,
+        args=args,
+        allow_trial=True,
+    )
+
+
+def _run_page_to_markdown(args: dict) -> str:
+    url = args.get("url")
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")) or len(url) > 2048:
+        raise ValueError("url must be a public http:// or https:// URL (<= 2048 chars).")
+    body: dict[str, Any] = {"url": url}
+    if "max_chars" in args and args["max_chars"] is not None:
+        mc = args["max_chars"]
+        if isinstance(mc, bool) or not isinstance(mc, int) or not (200 <= mc <= 40000):
+            raise ValueError("max_chars must be a strict integer between 200 and 40000.")
+        body["max_chars"] = mc
+    for bkey in ("include_links", "strip_injections"):
+        if bkey in args and args[bkey] is not None:
+            if not isinstance(args[bkey], bool):
+                raise ValueError(f"{bkey} must be a strict boolean.")
+            body[bkey] = args[bkey]
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/page-md-v1",
+        body=body,
+        op_prefix="faba-pagemd",
+        max_body_bytes=16384,
+        args=args,
+        allow_trial=True,
+    )
+
+
+def _run_check_url(args: dict) -> str:
+    url = args.get("url")
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")) or len(url) > 2048:
+        raise ValueError("url must be a public http:// or https:// URL (<= 2048 chars).")
+    body: dict[str, Any] = {"url": url}
+    if "check_agent_signals" in args and args["check_agent_signals"] is not None:
+        if not isinstance(args["check_agent_signals"], bool):
+            raise ValueError("check_agent_signals must be a strict boolean.")
+        body["check_agent_signals"] = args["check_agent_signals"]
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/url-check-v1",
+        body=body,
+        op_prefix="faba-urlchk",
+        max_body_bytes=8192,
+        args=args,
+        allow_trial=True,
+    )
+
+
+def _run_inspect_dns_tls(args: dict) -> str:
+    domain = args.get("domain")
+    if (
+        not isinstance(domain, str)
+        or not (4 <= len(domain) <= 253)
+        or any(ch in domain for ch in " \t\r\n/:@?#")
+    ):
+        raise ValueError("domain must be a bare public ASCII hostname (4..253 chars, e.g. 'example.com').")
+    body: dict[str, Any] = {"domain": domain}
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/dns-tls-v1",
+        body=body,
+        op_prefix="faba-dnstls",
+        max_body_bytes=8192,
+        args=args,
+        allow_trial=True,
     )
 
 
@@ -1502,6 +2075,21 @@ def call_tool(name: str, args: dict) -> str:
                 data["challenge_error"] = f"GET /gauntlet/challenge.json returned HTTP {c_st}"
         return json.dumps(data, indent=2)
 
+    if name == "faba_clean_contacts":
+        return _run_clean_contacts(args)
+
+    if name == "faba_check_rules":
+        return _run_check_rules(args)
+
+    if name == "faba_page_to_markdown":
+        return _run_page_to_markdown(args)
+
+    if name == "faba_check_url":
+        return _run_check_url(args)
+
+    if name == "faba_inspect_dns_tls":
+        return _run_inspect_dns_tls(args)
+
     if name == "faba_agent_gauntlet":
         return _run_agent_gauntlet(args)
 
@@ -1583,9 +2171,23 @@ def call_tool(name: str, args: dict) -> str:
 
     if name == "faba_probe_402":
         path = args["path"] if args["path"].startswith("/") else "/" + args["path"]
+        trial_flag = args.get("trial", False)
+        if not isinstance(trial_flag, bool):
+            raise ValueError("trial must be a strict boolean")
         headers: dict[str, str] = {"Accept": "application/json"}
         body: bytes | None = None
-        if "body_json" in args and args["body_json"] is not None:
+        if trial_flag:
+            if path not in _TRIAL_ELIGIBLE_INSTANT_PATHS:
+                raise ValueError(
+                    f"Free trial (X-FABA-Trial: 1) is available on FABA's 15 read/compute /api/*-v1 "
+                    f"endpoints only (excludes write-state {sorted(_TRIAL_EXCLUDED_INSTANT_PATHS)})."
+                )
+            if "body_json" not in args or args["body_json"] is None:
+                raise ValueError("body_json is required when trial=true.")
+            body = _canonical_json_bytes(args["body_json"])
+            headers["Content-Type"] = "application/json"
+            headers["X-FABA-Trial"] = "1"
+        elif "body_json" in args and args["body_json"] is not None:
             op_id = f"mcp-probe-{secrets.token_hex(6)}"
             body = json.dumps(args["body_json"], separators=(",", ":")).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -1600,6 +2202,14 @@ def call_tool(name: str, args: dict) -> str:
             parsed_body = raw.decode("utf-8", errors="replace")
         pr_hdr = _get_header_ci(resp_hdrs, "PAYMENT-REQUIRED")
         out = {"http_status": status, "body": parsed_body}
+        if trial_flag:
+            out["mode"] = "free_trial" if status == 200 else "free_trial_rejected_or_exhausted"
+            rem_hdr = _get_header_ci(resp_hdrs, "X-FABA-Trial-Remaining")
+            if rem_hdr is not None:
+                try:
+                    out["trial_remaining"] = int(rem_hdr)
+                except ValueError:
+                    out["trial_remaining"] = rem_hdr
         decoded_pr = _decode_b64_json(pr_hdr)
         if decoded_pr is not None:
             out["payment_required"] = decoded_pr
@@ -1697,9 +2307,15 @@ def call_tool(name: str, args: dict) -> str:
                 "remote_mcp": {
                     "url": BASE_URL + "/mcp",
                     "transport": "streamable-http",
-                    "tools_count": 18,
+                    "tools_count": 23,
                     "free_tools_count": 6,
-                    "paid_tools_count": 12,
+                    "paid_tools_count": 17,
+                    "free_trial": {
+                        "header": "X-FABA-Trial: 1",
+                        "daily_limit": 3,
+                        "eligible_endpoints": 15,
+                        "excluded_endpoints": sorted(_TRIAL_EXCLUDED_INSTANT_PATHS),
+                    },
                     "claude_code_add": f"claude mcp add --transport http faba {BASE_URL}/mcp",
                 },
                 "ledger_state": {
