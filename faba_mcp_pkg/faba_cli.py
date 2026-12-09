@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """FABA x402 CLI — Discover, probe, verify, purchase, and safely replay on fabair-agents.com.
 
-Read-only commands (`catalog`, `probe`, `trust-log`) and idempotent `replay`
+Read-only commands (`catalog`, `probe`, `trust-log`, `gauntlet`) and idempotent `replay`
 require Python 3.9+ standard library only.
 Paid `buy` requires `eth-account` (`pip install eth-account`) and a Base USDC funded key
 via `FABA_PRIVATE_KEY`.
@@ -25,6 +25,7 @@ import secrets
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -62,7 +63,7 @@ except ImportError:  # pragma: no cover - direct script execution fallback
         validate_operation_id,
     )
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 EXPECTED_NETWORK = "eip155:8453"
 EXPECTED_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
@@ -241,6 +242,19 @@ def cmd_probe(args: argparse.Namespace) -> int:
 def cmd_trust_log(args: argparse.Namespace) -> int:
     status, _hdrs, raw = http_json("GET", f"/trust-v1/records?after={args.after}&limit={args.limit}")
     print(raw.decode("utf-8"))
+    return 0 if status == 200 else 1
+
+
+def cmd_gauntlet(args: argparse.Namespace) -> int:
+    cid = str(args.challenge_id or "faba-gauntlet-v1")
+    if args.challenge:
+        qs = urllib.parse.urlencode([("challenge_id", cid)])
+        status, _hdrs, raw = http_json("GET", f"/gauntlet/challenge.json?{qs}")
+    else:
+        limit = max(1, min(200, int(args.limit)))
+        qs = urllib.parse.urlencode([("challenge_id", cid), ("limit", str(limit))])
+        status, _hdrs, raw = http_json("GET", f"/gauntlet/leaderboard.json?{qs}")
+    print(raw.decode("utf-8", errors="replace"))
     return 0 if status == 200 else 1
 
 
@@ -605,13 +619,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("catalog", help="List live FABA products and USDC prices")
     p_probe = sub.add_parser("probe", help="Inspect live 402 payment challenge for an endpoint")
-    p_probe.add_argument("path", help="Endpoint path, e.g. /aqc-measurement-0.2.0rc2")
+    p_probe.add_argument("path", help="Endpoint path, e.g. /api/agent-gauntlet-v1 or /api/quantum-cert-v1")
     p_probe.add_argument("--body", help="JSON body string")
     p_tl = sub.add_parser("trust-log", help="Read free public Trust Log records")
     p_tl.add_argument("--after", type=int, default=0)
     p_tl.add_argument("--limit", type=int, default=20)
+    p_g = sub.add_parser("gauntlet", help="Read free FABA Agent Skill Gauntlet leaderboard or 5-trap challenge")
+    p_g.add_argument("--challenge", action="store_true", help="Fetch the free 5-trap challenge pack (/gauntlet/challenge.json)")
+    p_g.add_argument("--challenge-id", default="faba-gauntlet-v1", help="Challenge pack ID (default faba-gauntlet-v1)")
+    p_g.add_argument("--limit", type=int, default=50, help="Leaderboard entries limit (1-200, default 50)")
     p_buy = sub.add_parser("buy", help="Execute a Base USDC x402 purchase (requires FABA_PRIVATE_KEY)")
-    p_buy.add_argument("path", help="Endpoint path, e.g. /aqc-measurement-0.2.0rc2")
+    p_buy.add_argument("path", help="Endpoint path, e.g. /api/agent-gauntlet-v1 or /aqc-measurement-0.2.0rc2")
     p_buy.add_argument("--product-id", help="product_id for JSON body")
     p_buy.add_argument("--body", help="Explicit JSON body string")
     p_buy.add_argument("--operation-id", help="Explicit X-C1-Operation-Id for replay recovery")
@@ -629,6 +647,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return cmd_probe(args)
     if args.cmd == "trust-log":
         return cmd_trust_log(args)
+    if args.cmd == "gauntlet":
+        return cmd_gauntlet(args)
     if args.cmd == "buy":
         return cmd_buy(args)
     if args.cmd == "replay":

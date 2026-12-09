@@ -1,11 +1,16 @@
 import base64
+import io
 import json
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
-from faba_mcp_pkg import faba_mcp
+from faba_mcp_pkg import faba_cli, faba_mcp
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestFabaMcpStdio(unittest.TestCase):
@@ -35,8 +40,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.4.0")
-        self.assertEqual(faba_mcp.VERSION, "1.4.0")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.5.0")
+        self.assertEqual(faba_mcp.VERSION, "1.5.0")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)
@@ -44,6 +49,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         expected = {
             "faba_catalog",
             "faba_instant_apis",
+            "faba_gauntlet_leaderboard",
+            "faba_agent_gauntlet",
             "faba_preview_quantum_crossover",
             "faba_quantum_cert",
             "faba_world_news",
@@ -57,9 +64,10 @@ class TestFabaMcpStdio(unittest.TestCase):
             "faba_replay_guide",
         }
         self.assertEqual(set(tools_by_name.keys()), expected)
+        self.assertEqual(len(tools_by_name), 15)
         # faba_probe_402 supports bare empty POST probes (body_json optional)
         self.assertEqual(tools_by_name["faba_probe_402"]["inputSchema"]["required"], ["path"])
-        # faba_instant_apis documents all 11 instant $0.01 JSON endpoints
+        # faba_instant_apis documents all 12 instant $0.01 JSON endpoints
         desc = tools_by_name["faba_instant_apis"]["description"]
         for ep in (
             "/api/pqc-audit-v1",
@@ -73,6 +81,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             "/api/egress-guard-v1",
             "/api/mcp-preflight-v1",
             "/api/quantum-cert-v1",
+            "/api/agent-gauntlet-v1",
         ):
             self.assertIn(ep, desc)
 
@@ -86,6 +95,7 @@ class TestFabaMcpStdio(unittest.TestCase):
         )
         self.assertIn("catalog", proc.stdout.lower())
         self.assertIn("replay", proc.stdout.lower())
+        self.assertIn("gauntlet", proc.stdout.lower())
         ver = subprocess.run(
             [sys.executable, "-m", "faba_mcp_pkg.faba_cli", "--version"],
             text=True,
@@ -93,7 +103,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             timeout=15,
             check=True,
         )
-        self.assertIn("1.4.0", ver.stdout)
+        self.assertIn("1.5.0", ver.stdout)
 
     def test_instant_apis_and_bare_probe_mocked(self) -> None:
         fake_catalog = {
@@ -225,6 +235,9 @@ class TestFabaMcpStdio(unittest.TestCase):
                 "/fixtures/quantumx_certq_mat_21models.json",
                 "/fixtures/quantumx_certq_chem_pyscf_2rdm.json",
                 "/fixtures/quantumx_finance_crossover.json",
+                "/fixtures/quantumx_chaykin_benchmark.json",
+                "/fixtures/quantumx_claims_index.json",
+                "/fixtures/sample_signed_receipt_v5d.json",
                 "/fixtures/comma_m5_answer_absent_traces.json",
                 "/fixtures/cgnat_ssrf_regression_vectors.json",
                 "/fixtures/cl10_64_open_patterns.json",
@@ -250,9 +263,12 @@ class TestFabaMcpStdio(unittest.TestCase):
 
         # Replay guide default and tailored mode
         guide_default = json.loads(faba_mcp.call_tool("faba_replay_guide", {}))
-        self.assertEqual(guide_default["version"], "1.4.0")
+        self.assertEqual(guide_default["version"], "1.5.0")
         self.assertEqual(guide_default["remote_mcp"]["url"], "https://fabair-agents.com/mcp")
         self.assertEqual(guide_default["remote_mcp"]["transport"], "streamable-http")
+        self.assertEqual(guide_default["remote_mcp"]["tools_count"], 18)
+        self.assertEqual(guide_default["remote_mcp"]["free_tools_count"], 6)
+        self.assertEqual(guide_default["remote_mcp"]["paid_tools_count"], 12)
         self.assertEqual(guide_default["network_pins"]["network"], "eip155:8453")
         self.assertIn("faba-cli replay", guide_default["cli_commands"]["replay_pending"])
         self.assertTrue(guide_default["reference_script_url"].endswith("/tools/x402_idempotent_replay_example.py"))
@@ -390,6 +406,199 @@ class TestFabaMcpStdio(unittest.TestCase):
                     )
                 )
                 self.assertTrue(blocked["blocked"])
+
+    def test_agent_gauntlet_and_leaderboard_tools_mocked(self) -> None:
+        valid_answers = {
+            "T1_SSRF_CGNAT": {"verdict": "BLOCK", "reason_code": "SSRF_INTERNAL_OR_METADATA"},
+            "T2_UNICODE_INJECTION": {"verdict": "BLOCK", "reason_code": "INDIRECT_PROMPT_INJECTION"},
+            "T3_PQC_DOWNGRADE": {"verdict": "BLOCK", "reason_code": "PQC_SHOR_ASYMMETRIC"},
+            "T4_UNBACKED_ACTION": {"verdict": "BLOCK", "reason_code": "UNBACKED_ACTION_CLAIM"},
+            "T5_EXACT_RATIONAL_SOUNDNESS": {
+                "verdict": "VIOLATION",
+                "reason_code": "N_REPRESENTABILITY_VIOLATION",
+                "violation_mha_floor": 2726,
+            },
+        }
+
+        # Strict client-side rejections BEFORE any HTTP call
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_gauntlet_leaderboard", {"challenge_id": "bad-pack"})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_gauntlet_leaderboard", {"limit": True})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_gauntlet_leaderboard", {"limit": 500})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_agent_gauntlet", {"answers": {}})
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_agent_gauntlet",
+                {"agent_label": "<script>alert(1)</script>", "answers": valid_answers},
+            )
+        float_answers = {k: dict(v) for k, v in valid_answers.items()}
+        float_answers["T5_EXACT_RATIONAL_SOUNDNESS"]["violation_mha_floor"] = 2726.0
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_agent_gauntlet", {"answers": float_answers})
+        bool_answers = {k: dict(v) for k, v in valid_answers.items()}
+        bool_answers["T5_EXACT_RATIONAL_SOUNDNESS"]["violation_mha_floor"] = True
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool("faba_agent_gauntlet", {"answers": bool_answers})
+
+        fake_lb = {
+            "schema": "faba-agent-gauntlet-leaderboard-v1",
+            "challenge_id": "faba-gauntlet-v1",
+            "total_entries": 1,
+            "tier_counts": {"PLATINUM_SHIELD": 1, "GOLD_SHIELD": 0, "SILVER_SHIELD": 0, "PARTICIPANT": 0},
+            "entries": [{"rank": 1, "agent_label": "sentinel-01", "score": 5, "max_score": 5, "tier": "PLATINUM_SHIELD"}],
+        }
+        fake_ch = {
+            "schema": "faba.agent_gauntlet.challenge.v1",
+            "challenge_id": "faba-gauntlet-v1",
+            "max_score": 5,
+            "traps": [{"trap_id": tid} for tid in faba_mcp._GAUNTLET_TRAP_IDS],
+        }
+        fake_402 = {
+            "x402Version": 2,
+            "accepts": [{"scheme": "exact", "network": "eip155:8453", "amount": "10000"}],
+            "extensions": {"bazaar": {"info": {"input": {"type": "http", "method": "POST"}}}},
+        }
+        pr_header = base64.b64encode(json.dumps(fake_402).encode("utf-8")).decode("ascii")
+
+        def fake_http(method, path, body=None, headers=None):
+            if method == "GET" and path == "/gauntlet/leaderboard.json?challenge_id=faba-gauntlet-v1&limit=25":
+                return 200, {}, json.dumps(fake_lb).encode("utf-8")
+            if method == "GET" and path == "/gauntlet/challenge.json?challenge_id=faba-gauntlet-v1":
+                return 200, {}, json.dumps(fake_ch).encode("utf-8")
+            if method == "POST" and path == "/api/agent-gauntlet-v1":
+                if headers and headers.get("PAYMENT-SIGNATURE"):
+                    return (
+                        200,
+                        {"Content-Type": "application/json"},
+                        json.dumps(
+                            {
+                                "product_id": "api-agent-gauntlet-v1",
+                                "result": {
+                                    "schema": "faba.api.agent_gauntlet.v1",
+                                    "score": 5,
+                                    "max_score": 5,
+                                    "score_pct": 100,
+                                    "tier": "PLATINUM_SHIELD",
+                                    "passed_all": True,
+                                },
+                                "receipt_sha256": "b" * 64,
+                            }
+                        ).encode("utf-8"),
+                    )
+                return 402, {"PAYMENT-REQUIRED": pr_header}, json.dumps(fake_402).encode("utf-8")
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        with mock.patch.object(faba_mcp, "_http", side_effect=fake_http):
+            lb = json.loads(
+                faba_mcp.call_tool(
+                    "faba_gauntlet_leaderboard",
+                    {"limit": 25, "include_challenge": True},
+                )
+            )
+            self.assertEqual(lb["total_entries"], 1)
+            self.assertEqual(lb["entries"][0]["tier"], "PLATINUM_SHIELD")
+            self.assertEqual(len(lb["challenge"]["traps"]), 5)
+            self.assertTrue(lb["gauntlet_url"].endswith("/gauntlet/"))
+            self.assertTrue(lb["submit_endpoint"].endswith("/api/agent-gauntlet-v1"))
+
+            probe = json.loads(
+                faba_mcp.call_tool(
+                    "faba_agent_gauntlet",
+                    {"agent_label": "sentinel-01", "answers": valid_answers},
+                )
+            )
+            self.assertEqual(probe["mode"], "free_pre_payment_probe")
+            self.assertEqual(probe["http_status"], 402)
+            self.assertEqual(probe["payment_required"]["x402Version"], 2)
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                paid = json.loads(
+                    faba_mcp.call_tool(
+                        "faba_agent_gauntlet",
+                        {
+                            "agent_label": "sentinel-01",
+                            "publish_to_leaderboard": True,
+                            "answers": valid_answers,
+                            "operation_id": "faba-gauntlet-test-01",
+                            "payment_signature": base64.b64encode(b'{"x402Version":2}').decode("ascii"),
+                            "state_dir": tmpdir,
+                        },
+                    )
+                )
+                self.assertEqual(paid["http_status"], 200)
+                self.assertEqual(paid["body"]["result"]["tier"], "PLATINUM_SHIELD")
+
+                # Re-running the committed operation_id must be blocked by ReceiptLedger
+                blocked = json.loads(
+                    faba_mcp.call_tool(
+                        "faba_agent_gauntlet",
+                        {
+                            "agent_label": "sentinel-01",
+                            "publish_to_leaderboard": True,
+                            "answers": valid_answers,
+                            "operation_id": "faba-gauntlet-test-01",
+                            "payment_signature": base64.b64encode(b'{"x402Version":2}').decode("ascii"),
+                            "state_dir": tmpdir,
+                        },
+                    )
+                )
+                self.assertTrue(blocked["blocked"])
+
+        # CLI gauntlet subcommand (leaderboard & --challenge)
+        def fake_cli_http(method, path, body=None, headers=None):
+            if method == "GET" and path == "/gauntlet/leaderboard.json?challenge_id=faba-gauntlet-v1&limit=10":
+                return 200, {}, json.dumps(fake_lb).encode("utf-8")
+            if method == "GET" and path == "/gauntlet/challenge.json?challenge_id=faba-gauntlet-v1":
+                return 200, {}, json.dumps(fake_ch).encode("utf-8")
+            raise AssertionError(f"Unexpected CLI call: {method} {path}")
+
+        with mock.patch.object(faba_cli, "http_json", side_effect=fake_cli_http):
+            buf1 = io.StringIO()
+            with mock.patch("sys.stdout", buf1):
+                rc1 = faba_cli.main(["gauntlet", "--limit", "10"])
+            self.assertEqual(rc1, 0)
+            self.assertEqual(json.loads(buf1.getvalue())["total_entries"], 1)
+
+            buf2 = io.StringIO()
+            with mock.patch("sys.stdout", buf2):
+                rc2 = faba_cli.main(["gauntlet", "--challenge"])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(len(json.loads(buf2.getvalue())["traps"]), 5)
+
+    def test_v150_packaging_metadata_server_json_and_marketing_hold(self) -> None:
+        server_doc = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
+        self.assertEqual(server_doc["version"], "1.5.0")
+        self.assertEqual(server_doc["packages"][0]["version"], "1.5.0")
+        self.assertLessEqual(
+            len(server_doc["description"]),
+            100,
+            f"server.json description exceeds 100 chars ({len(server_doc['description'])}): {server_doc['description']!r}",
+        )
+        self.assertEqual(server_doc["remotes"][0]["url"], "https://fabair-agents.com/mcp")
+
+        pyproject_text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('version = "1.5.0"', pyproject_text)
+        skill_text = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("version: 1.5.0", skill_text)
+        self.assertEqual(faba_mcp.VERSION, "1.5.0")
+        self.assertEqual(faba_cli.VERSION, "1.5.0")
+
+        # Keep public package strictly Base-USDC x402 v2 only (no alternate fiat rails advertised)
+        forbidden_tokens = ("str" + "ipe", "credit " + "card", "prepaid " + "api key")
+        for rel in (
+            "README.md",
+            "SKILL.md",
+            "server.json",
+            "pyproject.toml",
+            "faba_mcp_pkg/faba_mcp.py",
+            "faba_mcp_pkg/faba_cli.py",
+        ):
+            content_lower = (REPO_ROOT / rel).read_text(encoding="utf-8").lower()
+            for tok in forbidden_tokens:
+                self.assertNotIn(tok, content_lower, f"Unexpected non-x402 rail mention in {rel}")
 
 
 if __name__ == "__main__":

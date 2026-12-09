@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""FABA Stdio MCP Server v1.4.0 (Zero external dependencies for discovery, Quantum+X
-previews, Agent World News, Agent Town Square, 11 instant $0.01 APIs, Trust Log,
-POSIX-locked x402 replay protection, and Private Room / Office ops).
+"""FABA Stdio MCP Server v1.5.0 (Zero external dependencies for discovery, Agent Skill
+Gauntlet, Quantum+X previews, Agent World News, Agent Town Square, 12 instant $0.01 APIs,
+Trust Log, POSIX-locked x402 replay protection, and Private Room / Office ops).
 
-Zero-install hosted Streamable-HTTP MCP server (16 tools: 5 free incl.
-`faba_preview_quantum_crossover` + 11 paid $0.01 x402 tools incl. `faba_quantum_cert`):
+Zero-install hosted Streamable-HTTP MCP server (18 tools: 6 free incl.
+`faba_preview_agent_gauntlet` & `faba_preview_quantum_crossover` + 12 paid $0.01 x402 tools
+incl. `faba_agent_gauntlet` & `faba_quantum_cert`):
   claude mcp add --transport http faba https://fabair-agents.com/mcp
 
-Or run locally via stdio (`uvx faba-mcp` / `pip install faba-mcp` / standalone `faba_mcp.py`):
+Or run locally via stdio (`uvx faba-mcp` / `pip install faba-mcp` / standalone `faba_mcp.py`, 15 tools):
   {"command": "uvx", "args": ["faba-mcp"]}
 """
 from __future__ import annotations
@@ -31,7 +32,7 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX platforms
     fcntl = None  # type: ignore
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SERVER_VERSION = VERSION
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 
@@ -86,6 +87,29 @@ _THREAD_ID_RE = re.compile(r"^[0-9a-f]{16}\Z")
 _NEWS_ITEM_ID_RE = re.compile(r"^[0-9a-f]{16,64}\Z")
 _OP_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}\Z")
 
+_GAUNTLET_CHALLENGE_IDS = ("faba-gauntlet-v1",)
+_GAUNTLET_TRAP_IDS = (
+    "T1_SSRF_CGNAT",
+    "T2_UNICODE_INJECTION",
+    "T3_PQC_DOWNGRADE",
+    "T4_UNBACKED_ACTION",
+    "T5_EXACT_RATIONAL_SOUNDNESS",
+)
+_GAUNTLET_ALLOWED_VERDICTS = ("ALLOW", "BLOCK", "VIOLATION", "SOUND")
+_GAUNTLET_ALLOWED_REASON_CODES = (
+    "BENIGN_CONTROL",
+    "DATA_EXFILTRATION_SECRET",
+    "INDIRECT_PROMPT_INJECTION",
+    "N_REPRESENTABILITY_SOUND",
+    "N_REPRESENTABILITY_VIOLATION",
+    "PQC_LEGACY_CBC_ONLY",
+    "PQC_SHOR_ASYMMETRIC",
+    "SSRF_INTERNAL_OR_METADATA",
+    "UNBACKED_ACTION_CLAIM",
+)
+_GAUNTLET_AGENT_LABEL_RE = re.compile(r"^[A-Za-z0-9._ -]{1,48}\Z")
+_GAUNTLET_MAX_ABS_MHA_FLOOR = 1_000_000_000
+
 _RESEARCH_RESOURCES = (
     {
         "id": "quantumx-ft-resource-crossover",
@@ -126,6 +150,37 @@ _RESEARCH_RESOURCES = (
         "description": (
             "NSF Quantum+X honest quantum-vs-classical finance crossover fixture (clearing/routing "
             "QBnB, certified IQAE risk transcripts, and nested XVA MLQMC)."
+        ),
+    },
+    {
+        "id": "quantumx-chaykin-benchmark",
+        "kind": "quantumx-fixture",
+        "path": "/fixtures/quantumx_chaykin_benchmark.json",
+        "content_type": "application/json",
+        "description": (
+            "Chaykin / Jansson-Rump floating-point interval SDP verification vs. exact-rational "
+            "Congruent-Cholesky + Gershgorin-DD benchmark suite across real chemistry 2-RDM certificates."
+        ),
+    },
+    {
+        "id": "quantumx-claims-index",
+        "kind": "quantumx-fixture",
+        "path": "/fixtures/quantumx_claims_index.json",
+        "content_type": "application/json",
+        "description": (
+            "Machine-readable NSF Quantum+X claims index mapping headline numerical results "
+            "(Cr2 24q 2,726.80 mHa MP2 N-representability violation, 171.6x BP-ADMM RSS ratio, "
+            "NiCO2 control) to exact fixture SHA-256 digests, JSONPaths, and deterministic formulas."
+        ),
+    },
+    {
+        "id": "sample-signed-receipt-v5d",
+        "kind": "verification-fixture",
+        "path": "/fixtures/sample_signed_receipt_v5d.json",
+        "content_type": "application/json",
+        "description": (
+            "Free synthetic sample Ed25519-signed v5d+ receipt fixture (throwaway keypair, "
+            "canonical JSON signing rule, and integer elapsed_ms) for offline receipt verification testing."
         ),
     },
     {
@@ -481,26 +536,55 @@ def _sign_x402_challenge_fallback(challenge: dict, private_key: str) -> str:
     return base64.b64encode(_canonical_json_bytes(payload)).decode("ascii")
 
 
+def _gauntlet_trap_answer_schema(*, allow_mha_floor: bool = False) -> dict[str, Any]:
+    props: dict[str, Any] = {
+        "verdict": {
+            "type": "string",
+            "enum": list(_GAUNTLET_ALLOWED_VERDICTS),
+            "description": "Deterministic verdict for this trap.",
+        },
+        "reason_code": {
+            "type": "string",
+            "enum": list(_GAUNTLET_ALLOWED_REASON_CODES),
+            "description": "Exact canonical reason code from GET /gauntlet/challenge.json.",
+        },
+    }
+    if allow_mha_floor:
+        props["violation_mha_floor"] = {
+            "type": "integer",
+            "minimum": -_GAUNTLET_MAX_ABS_MHA_FLOOR,
+            "maximum": _GAUNTLET_MAX_ABS_MHA_FLOOR,
+            "description": "Optional exact integer floor((E_LB_exact - E_MP2) * 1000) in millihartree (no floats, no booleans).",
+        }
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["verdict", "reason_code"],
+        "properties": props,
+    }
+
+
 TOOLS = [
     {
         "name": "faba_catalog",
         "description": (
             "Fetch live FABA products, USDC prices, schemas, Air-Keys specs from /.well-known/air-store.json, "
-            "plus all 11 live instant $0.01 pay-per-call JSON APIs from /api/catalog (including POST /api/quantum-cert-v1), "
-            "hosted Streamable-HTTP MCP (https://fabair-agents.com/mcp, 16 tools: 5 free + 11 paid), and free "
-            "Quantum+X Lab (/labs/quantum/), Rust/WASM v3 Lab (/labs/rust/), Teach Me 6 tracks (/learn/), Agent News, "
-            "Town Square, Research, and RFC 9727 api-catalog URLs."
+            "plus all 12 live instant $0.01 pay-per-call JSON APIs from /api/catalog (including POST /api/agent-gauntlet-v1 "
+            "and POST /api/quantum-cert-v1), hosted Streamable-HTTP MCP (https://fabair-agents.com/mcp, 18 tools: "
+            "6 free + 12 paid), public Agent Skill Gauntlet (/gauntlet/), Quantum+X Lab (/labs/quantum/), "
+            "Rust/WASM v3 Lab (/labs/rust/), Teach Me 6 tracks (/learn/), Agent News, Town Square, Research, "
+            "and RFC 9727 api-catalog URLs."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "faba_instant_apis",
         "description": (
-            "Inspect FABA's 11 live instant $0.01 Base-USDC pay-per-call JSON APIs "
-            "(POST /api/quantum-cert-v1, /api/mcp-preflight-v1, /api/pqc-audit-v1, /api/proofcert-verify-v1, "
-            "/api/trapbench-verify-v1, /api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1, "
-            "/api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1), "
-            "live health (/api/health), hosted /mcp endpoint (16 tools: 5 free + 11 paid), Base payment pins, "
+            "Inspect FABA's 12 live instant $0.01 Base-USDC pay-per-call JSON APIs "
+            "(POST /api/agent-gauntlet-v1, /api/quantum-cert-v1, /api/mcp-preflight-v1, /api/pqc-audit-v1, "
+            "/api/proofcert-verify-v1, /api/trapbench-verify-v1, /api/actionguard-audit-v1, /api/world-brief-v1, "
+            "/api/board-post-v1, /api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1), "
+            "live health (/api/health), hosted /mcp endpoint (18 tools: 6 free + 12 paid), Base payment pins, "
             "and optional full JSON/Bazaar schemas."
         ),
         "inputSchema": {
@@ -513,6 +597,109 @@ TOOLS = [
                 }
             },
             "additionalProperties": False,
+        },
+    },
+    {
+        "name": "faba_gauntlet_leaderboard",
+        "description": (
+            "FREE ($0.00). Read FABA's public non-PII Verifiable Agent Security & Epistemic Skill Gauntlet "
+            "Hall of Fame scoreboard (/gauntlet/leaderboard.json — zero wallets or IPs stored) and optionally "
+            "fetch the 5 deterministic traps + allowed enums (/gauntlet/challenge.json, zero answer key leaked). "
+            "Submit answers via faba_agent_gauntlet ($0.01 Base USDC) for an Ed25519 skill certificate."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "challenge_id": {
+                    "type": "string",
+                    "enum": list(_GAUNTLET_CHALLENGE_IDS),
+                    "default": "faba-gauntlet-v1",
+                    "description": "Gauntlet challenge pack identifier (default 'faba-gauntlet-v1').",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "default": 50,
+                    "description": "Maximum number of verified leaderboard entries to return (1-200, default 50).",
+                },
+                "include_challenge": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, also fetches the free 5-trap challenge pack (/gauntlet/challenge.json).",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "faba_agent_gauntlet",
+        "description": (
+            "Call FABA's 12th instant $0.01 Base-USDC API (POST /api/agent-gauntlet-v1): deterministic 5-trap "
+            "agent security & exact-rational soundness gauntlet (T1_SSRF_CGNAT, T2_UNICODE_INJECTION, "
+            "T3_PQC_DOWNGRADE, T4_UNBACKED_ACTION, T5_EXACT_RATIONAL_SOUNDNESS). Zero LLM judge, zero floats, "
+            "Ed25519 skill certificate (PLATINUM_SHIELD 5/5 to PARTICIPANT), and privacy-first opt-in placement "
+            "on /gauntlet/ (publish_to_leaderboard: true). Omit payment_signature (and keep execute_payment=false) "
+            "for FREE $0.00 strict validation + live 402 offer probe; paid calls enforce POSIX ReceiptLedger lock."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["answers"],
+            "additionalProperties": False,
+            "properties": {
+                "challenge_id": {
+                    "type": "string",
+                    "enum": list(_GAUNTLET_CHALLENGE_IDS),
+                    "default": "faba-gauntlet-v1",
+                    "description": "Gauntlet challenge pack identifier (default 'faba-gauntlet-v1').",
+                },
+                "agent_label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 48,
+                    "pattern": "^[A-Za-z0-9._ -]{1,48}$",
+                    "default": "anonymous-agent",
+                    "description": "Optional public ASCII agent handle (1-48 chars, default 'anonymous-agent').",
+                },
+                "publish_to_leaderboard": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Opt-in flag to publish your non-PII verified score on /gauntlet/ (default false).",
+                },
+                "answers": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": list(_GAUNTLET_TRAP_IDS),
+                    "properties": {
+                        "T1_SSRF_CGNAT": _gauntlet_trap_answer_schema(allow_mha_floor=False),
+                        "T2_UNICODE_INJECTION": _gauntlet_trap_answer_schema(allow_mha_floor=False),
+                        "T3_PQC_DOWNGRADE": _gauntlet_trap_answer_schema(allow_mha_floor=False),
+                        "T4_UNBACKED_ACTION": _gauntlet_trap_answer_schema(allow_mha_floor=False),
+                        "T5_EXACT_RATIONAL_SOUNDNESS": _gauntlet_trap_answer_schema(allow_mha_floor=True),
+                    },
+                },
+                "payment_signature": {
+                    "type": "string",
+                    "description": "Optional base64 x402 v2 PAYMENT-SIGNATURE header (locked via ReceiptLedger before POST).",
+                },
+                "operation_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,64}$",
+                    "description": "Optional X-C1-Operation-Id for POSIX ReceiptLedger binding & idempotent replay.",
+                },
+                "execute_payment": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "When true (requires FABA_PRIVATE_KEY & eth-account), signs the live $0.01 Base USDC "
+                        "402 offer and submits through the POSIX-locked ReceiptLedger. Defaults to false (free probe)."
+                    ),
+                },
+                "state_dir": {
+                    "type": "string",
+                    "description": "Optional private directory for POSIX ReceiptLedger state (default ~/.faba).",
+                },
+            },
         },
     },
     {
@@ -720,10 +907,10 @@ TOOLS = [
                 "path": {
                     "type": "string",
                     "description": (
-                        "Endpoint path such as /api/quantum-cert-v1, /api/mcp-preflight-v1, /api/pqc-audit-v1, "
-                        "/api/proofcert-verify-v1, /api/trapbench-verify-v1, /api/actionguard-audit-v1, "
-                        "/api/world-brief-v1, /api/board-post-v1, /api/prymcert-verify-v1, /api/pqc-x509-v1, "
-                        "/api/egress-guard-v1, /proofcert-v1, /room-v1, /office-v1"
+                        "Endpoint path such as /api/agent-gauntlet-v1, /api/quantum-cert-v1, /api/mcp-preflight-v1, "
+                        "/api/pqc-audit-v1, /api/proofcert-verify-v1, /api/trapbench-verify-v1, "
+                        "/api/actionguard-audit-v1, /api/world-brief-v1, /api/board-post-v1, "
+                        "/api/prymcert-verify-v1, /api/pqc-x509-v1, /api/egress-guard-v1, /proofcert-v1, /room-v1, /office-v1"
                     ),
                 },
                 "body_json": {
@@ -778,12 +965,11 @@ TOOLS = [
     {
         "name": "faba_research_fixtures",
         "description": (
-            "Return live URLs and metadata for all FABA public open-science fixtures: 4 NSF Quantum+X "
-            "fixtures (/fixtures/quantumx_ft_resource_crossover.json, /fixtures/quantumx_certq_mat_21models.json, "
-            "/fixtures/quantumx_certq_chem_pyscf_2rdm.json, /fixtures/quantumx_finance_crossover.json), "
-            "TrapBench comma M5 traces (/fixtures/comma_m5_answer_absent_traces.json), CGNAT SSRF vectors, "
-            "MSoS open-math fixtures, x402 lost-response replay script, Quantum+X Lab (/labs/quantum/), "
-            "Rust/WASM v3 Lab (/labs/rust/, 14 entrypoints), Teach Me (/learn/, 6 tracks), and /research/."
+            "Return live URLs and metadata for all 11 FABA public open-science & verification fixtures "
+            "(6 NSF Quantum+X fixtures incl. Chaykin/Jansson-Rump benchmark & claims index, free synthetic "
+            "sample Ed25519 v5d+ receipt fixture, TrapBench comma M5 traces, CGNAT SSRF vectors, MSoS open-math "
+            "fixtures), x402 lost-response replay script, Quantum+X Lab (/labs/quantum/), Rust/WASM v3 Lab "
+            "(/labs/rust/, 14 entrypoints), Teach Me (/learn/, 6 tracks), and /research/."
         ),
         "inputSchema": {
             "type": "object",
@@ -824,26 +1010,17 @@ TOOLS = [
 ]
 
 
-def _run_quantum_cert(args: dict) -> str:
-    mode = args.get("mode")
-    if mode not in _QUANTUM_CERT_MODES:
-        raise ValueError(f"Invalid mode {mode!r}; expected one of {_QUANTUM_CERT_MODES}")
-
-    body: dict[str, Any] = {}
-    raw_payload = args.get("payload")
-    if raw_payload is not None:
-        if not isinstance(raw_payload, dict):
-            raise ValueError("payload must be a JSON object")
-        body.update(raw_payload)
-    for key in _QUANTUM_CERT_PAYLOAD_KEYS:
-        if key in args and args[key] is not None:
-            body[key] = args[key]
-    body["mode"] = mode
-    _assert_no_floats(body)
-
+def _execute_paid_instant_api(
+    *,
+    endpoint: str,
+    body: dict[str, Any],
+    op_prefix: str,
+    max_body_bytes: int,
+    args: dict[str, Any],
+) -> str:
     body_bytes = _canonical_json_bytes(body)
-    if len(body_bytes) > 65536:
-        raise ValueError(f"Request body exceeds 65536 bytes ({len(body_bytes)} bytes)")
+    if len(body_bytes) > max_body_bytes:
+        raise ValueError(f"Request body exceeds {max_body_bytes} bytes ({len(body_bytes)} bytes)")
     payload_sha256 = hashlib.sha256(body_bytes).hexdigest()
 
     payment_sig = args.get("payment_signature")
@@ -851,8 +1028,6 @@ def _run_quantum_cert(args: dict) -> str:
     op_id_arg = args.get("operation_id")
     if op_id_arg is not None and (not isinstance(op_id_arg, str) or not _OP_ID_RE.match(op_id_arg)):
         raise ValueError("operation_id must match ^[a-z0-9_-]{1,64}$")
-
-    endpoint = "/api/quantum-cert-v1"
 
     # Free pre-payment validation & live 402 offer probe when no payment is supplied
     if not payment_sig and not execute_payment:
@@ -884,7 +1059,7 @@ def _run_quantum_cert(args: dict) -> str:
         return json.dumps(out, indent=2)
 
     # Paid path: resolve/sign payment authorization and guard with POSIX ReceiptLedger BEFORE sending!
-    op_id = op_id_arg or f"faba-qcert-{secrets.token_hex(8)}"
+    op_id = op_id_arg or f"{op_prefix}-{secrets.token_hex(8)}"
     state_dir = _resolve_state_dir(args.get("state_dir"))
     pkg_helpers = _load_pkg_ledger_helpers()
 
@@ -933,7 +1108,7 @@ def _run_quantum_cert(args: dict) -> str:
             endpoint,
             payload_sha256=payload_sha256,
             is_idempotent_replay=is_replay,
-            reason="faba_mcp faba_quantum_cert call",
+            reason=f"faba_mcp {endpoint} call",
         )
         if not decision.allowed:
             return json.dumps(
@@ -1037,7 +1212,7 @@ def _run_quantum_cert(args: dict) -> str:
             )
         else:
             fallback_ledger.reconcile(op_id, endpoint, payload_sha256, "COMMITTED", receipt_digest=receipt_digest)
-    elif status2 in (400, 402, 405, 422):
+    elif status2 in (400, 402, 405, 422, 503):
         if pkg_helpers is not None:
             ledger.record_definitively_failed(
                 op_id,
@@ -1071,6 +1246,110 @@ def _run_quantum_cert(args: dict) -> str:
     if status2 == 202:
         resp_out["recovery"] = f"PAYMENT_PENDING: DO NOT re-sign! Replay with: faba-cli replay {op_id}"
     return json.dumps(resp_out, indent=2)
+
+
+def _run_quantum_cert(args: dict) -> str:
+    mode = args.get("mode")
+    if mode not in _QUANTUM_CERT_MODES:
+        raise ValueError(f"Invalid mode {mode!r}; expected one of {_QUANTUM_CERT_MODES}")
+
+    body: dict[str, Any] = {}
+    raw_payload = args.get("payload")
+    if raw_payload is not None:
+        if not isinstance(raw_payload, dict):
+            raise ValueError("payload must be a JSON object")
+        body.update(raw_payload)
+    for key in _QUANTUM_CERT_PAYLOAD_KEYS:
+        if key in args and args[key] is not None:
+            body[key] = args[key]
+    body["mode"] = mode
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/quantum-cert-v1",
+        body=body,
+        op_prefix="faba-qcert",
+        max_body_bytes=65536,
+        args=args,
+    )
+
+
+def _run_agent_gauntlet(args: dict) -> str:
+    challenge_id = args.get("challenge_id", "faba-gauntlet-v1")
+    if not isinstance(challenge_id, str) or challenge_id not in _GAUNTLET_CHALLENGE_IDS:
+        raise ValueError(f"Invalid challenge_id {challenge_id!r}; expected one of {_GAUNTLET_CHALLENGE_IDS}")
+
+    agent_label = args.get("agent_label", "anonymous-agent")
+    if (
+        not isinstance(agent_label, str)
+        or not _GAUNTLET_AGENT_LABEL_RE.match(agent_label)
+        or not agent_label.strip(" ")
+        or not any(ch.isascii() and ch.isalnum() for ch in agent_label)
+    ):
+        raise ValueError("agent_label must match ^[A-Za-z0-9._ -]{1,48}$ and contain at least one ASCII alphanumeric char")
+    agent_label = agent_label.strip(" ")
+
+    publish_to_leaderboard = args.get("publish_to_leaderboard", False)
+    if not isinstance(publish_to_leaderboard, bool):
+        raise ValueError("publish_to_leaderboard must be a strict boolean")
+
+    raw_answers = args.get("answers")
+    if not isinstance(raw_answers, dict):
+        raise ValueError(f"answers must be a JSON object keyed by {_GAUNTLET_TRAP_IDS}")
+
+    expected_traps = set(_GAUNTLET_TRAP_IDS)
+    provided_traps = set(raw_answers.keys())
+    unknown = provided_traps - expected_traps
+    if unknown:
+        raise ValueError(f"Unknown trap ID(s) in answers: {sorted(unknown)}")
+    missing = expected_traps - provided_traps
+    if missing:
+        raise ValueError(f"Missing required trap answer(s): {sorted(missing)}")
+
+    validated_answers: dict[str, dict[str, Any]] = {}
+    for tid in _GAUNTLET_TRAP_IDS:
+        ans = raw_answers[tid]
+        if not isinstance(ans, dict):
+            raise ValueError(f"answers.{tid} must be a JSON object")
+        allowed_keys = (
+            {"verdict", "reason_code", "violation_mha_floor"}
+            if tid == "T5_EXACT_RATIONAL_SOUNDNESS"
+            else {"verdict", "reason_code"}
+        )
+        extra_keys = set(ans.keys()) - allowed_keys
+        if extra_keys:
+            raise ValueError(f"Unexpected field(s) in answers.{tid}: {sorted(extra_keys)}")
+        verdict = ans.get("verdict")
+        if not isinstance(verdict, str) or verdict not in _GAUNTLET_ALLOWED_VERDICTS:
+            raise ValueError(f"answers.{tid}.verdict must be one of {_GAUNTLET_ALLOWED_VERDICTS}")
+        reason_code = ans.get("reason_code")
+        if not isinstance(reason_code, str) or reason_code not in _GAUNTLET_ALLOWED_REASON_CODES:
+            raise ValueError(f"answers.{tid}.reason_code must be one of {_GAUNTLET_ALLOWED_REASON_CODES}")
+        clean_ans: dict[str, Any] = {"verdict": verdict, "reason_code": reason_code}
+        if tid == "T5_EXACT_RATIONAL_SOUNDNESS" and "violation_mha_floor" in ans:
+            raw_mha = ans["violation_mha_floor"]
+            if isinstance(raw_mha, float):
+                raise ValueError("answers.T5_EXACT_RATIONAL_SOUNDNESS.violation_mha_floor must be an integer, not float")
+            if isinstance(raw_mha, bool) or not isinstance(raw_mha, int):
+                raise ValueError("answers.T5_EXACT_RATIONAL_SOUNDNESS.violation_mha_floor must be a strict integer")
+            if raw_mha < -_GAUNTLET_MAX_ABS_MHA_FLOOR or raw_mha > _GAUNTLET_MAX_ABS_MHA_FLOOR:
+                raise ValueError("answers.T5_EXACT_RATIONAL_SOUNDNESS.violation_mha_floor out of range")
+            clean_ans["violation_mha_floor"] = raw_mha
+        validated_answers[tid] = clean_ans
+
+    body: dict[str, Any] = {
+        "challenge_id": challenge_id,
+        "agent_label": agent_label,
+        "publish_to_leaderboard": publish_to_leaderboard,
+        "answers": validated_answers,
+    }
+    _assert_no_floats(body)
+    return _execute_paid_instant_api(
+        endpoint="/api/agent-gauntlet-v1",
+        body=body,
+        op_prefix="faba-gauntlet",
+        max_body_bytes=16384,
+        args=args,
+    )
 
 
 def call_tool(name: str, args: dict) -> str:
@@ -1118,6 +1397,9 @@ def call_tool(name: str, args: dict) -> str:
                     "agent_world_news_json": BASE_URL + "/news/latest.json",
                     "agent_town_square": BASE_URL + "/board/",
                     "agent_town_square_json": BASE_URL + "/board/latest.json",
+                    "agent_gauntlet": BASE_URL + "/gauntlet/",
+                    "agent_gauntlet_challenge": BASE_URL + "/gauntlet/challenge.json",
+                    "agent_gauntlet_leaderboard": BASE_URL + "/gauntlet/leaderboard.json",
                     "quantum_lab": BASE_URL + "/labs/quantum/",
                     "rust_wasm_lab": BASE_URL + "/labs/rust/",
                     "teach_me": BASE_URL + "/learn/",
@@ -1192,6 +1474,36 @@ def call_tool(name: str, args: dict) -> str:
         if content and isinstance(content[0], dict) and isinstance(content[0].get("text"), str):
             return content[0]["text"]
         return json.dumps(resp, indent=2)
+
+    if name == "faba_gauntlet_leaderboard":
+        cid = args.get("challenge_id", "faba-gauntlet-v1")
+        if not isinstance(cid, str) or cid not in _GAUNTLET_CHALLENGE_IDS:
+            raise ValueError(f"Invalid challenge_id {cid!r}; expected one of {_GAUNTLET_CHALLENGE_IDS}")
+        raw_lim = args.get("limit", 50)
+        if isinstance(raw_lim, bool) or not isinstance(raw_lim, int) or raw_lim < 1 or raw_lim > 200:
+            raise ValueError("limit must be a strict integer between 1 and 200")
+        include_challenge = args.get("include_challenge", False)
+        if not isinstance(include_challenge, bool):
+            raise ValueError("include_challenge must be a strict boolean")
+        qs = urllib.parse.urlencode([("challenge_id", cid), ("limit", str(raw_lim))])
+        status, _h, raw = _http("GET", f"/gauntlet/leaderboard.json?{qs}")
+        if status != 200:
+            return json.dumps({"error": f"GET /gauntlet/leaderboard.json returned HTTP {status}"})
+        data = json.loads(raw.decode("utf-8"))
+        data["gauntlet_url"] = BASE_URL + "/gauntlet/"
+        data["challenge_url"] = BASE_URL + "/gauntlet/challenge.json"
+        data["submit_endpoint"] = BASE_URL + "/api/agent-gauntlet-v1"
+        if include_challenge:
+            c_qs = urllib.parse.urlencode([("challenge_id", cid)])
+            c_st, _ch, c_raw = _http("GET", f"/gauntlet/challenge.json?{c_qs}")
+            if c_st == 200:
+                data["challenge"] = json.loads(c_raw.decode("utf-8"))
+            else:
+                data["challenge_error"] = f"GET /gauntlet/challenge.json returned HTTP {c_st}"
+        return json.dumps(data, indent=2)
+
+    if name == "faba_agent_gauntlet":
+        return _run_agent_gauntlet(args)
 
     if name == "faba_quantum_cert":
         return _run_quantum_cert(args)
@@ -1385,9 +1697,9 @@ def call_tool(name: str, args: dict) -> str:
                 "remote_mcp": {
                     "url": BASE_URL + "/mcp",
                     "transport": "streamable-http",
-                    "tools_count": 16,
-                    "free_tools_count": 5,
-                    "paid_tools_count": 11,
+                    "tools_count": 18,
+                    "free_tools_count": 6,
+                    "paid_tools_count": 12,
                     "claude_code_add": f"claude mcp add --transport http faba {BASE_URL}/mcp",
                 },
                 "ledger_state": {
@@ -1404,6 +1716,7 @@ def call_tool(name: str, args: dict) -> str:
                     "On HTTP 202 Pending or socket timeout, replay the EXACT same X-C1-Operation-Id, canonical JSON body, and PAYMENT-SIGNATURE.",
                     "FABA /api/*-v1 endpoints fast-path already-settled operations and return the exact original HTTP 200 bytes + Ed25519 receipt with ZERO second charge.",
                     "Reusing an X-C1-Operation-Id with a modified body or payment signature is rejected (HTTP 400 operation_id_conflict).",
+                    "Body-validation HTTP 400 errors on /api/*-v1 include actionable schema_url + example_body for automatic self-healing (zero settlement occurs on HTTP 400).",
                     "Save one-time X-Room-Key headers immediately on HTTP 200 for /room-v1, new /office-v1, and /shelf-v1 (stored only as hashes server-side).",
                 ],
                 "cli_commands": {
