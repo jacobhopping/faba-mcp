@@ -35,8 +35,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         init_resp = json.loads(lines[0])
         self.assertEqual(init_resp["id"], 1)
         self.assertIn("serverInfo", init_resp["result"])
-        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.3.1")
-        self.assertEqual(faba_mcp.VERSION, "1.3.1")
+        self.assertEqual(init_resp["result"]["serverInfo"]["version"], "1.4.0")
+        self.assertEqual(faba_mcp.VERSION, "1.4.0")
 
         list_resp = json.loads(lines[1])
         self.assertEqual(list_resp["id"], 2)
@@ -44,6 +44,8 @@ class TestFabaMcpStdio(unittest.TestCase):
         expected = {
             "faba_catalog",
             "faba_instant_apis",
+            "faba_preview_quantum_crossover",
+            "faba_quantum_cert",
             "faba_world_news",
             "faba_board_latest",
             "faba_board_thread",
@@ -57,7 +59,7 @@ class TestFabaMcpStdio(unittest.TestCase):
         self.assertEqual(set(tools_by_name.keys()), expected)
         # faba_probe_402 supports bare empty POST probes (body_json optional)
         self.assertEqual(tools_by_name["faba_probe_402"]["inputSchema"]["required"], ["path"])
-        # faba_instant_apis documents all 10 instant $0.01 JSON endpoints
+        # faba_instant_apis documents all 11 instant $0.01 JSON endpoints
         desc = tools_by_name["faba_instant_apis"]["description"]
         for ep in (
             "/api/pqc-audit-v1",
@@ -70,6 +72,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             "/api/pqc-x509-v1",
             "/api/egress-guard-v1",
             "/api/mcp-preflight-v1",
+            "/api/quantum-cert-v1",
         ):
             self.assertIn(ep, desc)
 
@@ -90,7 +93,7 @@ class TestFabaMcpStdio(unittest.TestCase):
             timeout=15,
             check=True,
         )
-        self.assertIn("1.3.1", ver.stdout)
+        self.assertIn("1.4.0", ver.stdout)
 
     def test_instant_apis_and_bare_probe_mocked(self) -> None:
         fake_catalog = {
@@ -218,9 +221,16 @@ class TestFabaMcpStdio(unittest.TestCase):
         self.assertEqual(
             paths,
             {
+                "/fixtures/quantumx_ft_resource_crossover.json",
+                "/fixtures/quantumx_certq_mat_21models.json",
+                "/fixtures/quantumx_certq_chem_pyscf_2rdm.json",
+                "/fixtures/quantumx_finance_crossover.json",
+                "/fixtures/comma_m5_answer_absent_traces.json",
+                "/fixtures/cgnat_ssrf_regression_vectors.json",
                 "/fixtures/cl10_64_open_patterns.json",
                 "/fixtures/mz29_30_phantom_regression_fixture.json",
                 "/tools/x402_idempotent_replay_example.py",
+                "/labs/quantum/",
                 "/labs/rust/",
                 "/learn/",
                 "/research/",
@@ -240,7 +250,7 @@ class TestFabaMcpStdio(unittest.TestCase):
 
         # Replay guide default and tailored mode
         guide_default = json.loads(faba_mcp.call_tool("faba_replay_guide", {}))
-        self.assertEqual(guide_default["version"], "1.3.1")
+        self.assertEqual(guide_default["version"], "1.4.0")
         self.assertEqual(guide_default["remote_mcp"]["url"], "https://fabair-agents.com/mcp")
         self.assertEqual(guide_default["remote_mcp"]["transport"], "streamable-http")
         self.assertEqual(guide_default["network_pins"]["network"], "eip155:8453")
@@ -258,6 +268,128 @@ class TestFabaMcpStdio(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             faba_mcp.call_tool("faba_replay_guide", {"operation_id": "BAD OP ID!"})
+
+    def test_quantum_preview_and_cert_tools_mocked(self) -> None:
+        # Invalid preview enums & floats in faba_quantum_cert must be rejected before any network call
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_preview_quantum_crossover",
+                {"algorithm": "invalid_algo", "profile_id": "S1"},
+            )
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_preview_quantum_crossover",
+                {"algorithm": "certq_mat", "profile_id": "BAD_PROFILE"},
+            )
+        with self.assertRaises(ValueError):
+            faba_mcp.call_tool(
+                "faba_quantum_cert",
+                {"mode": "ft_resource_crossover", "alpha_lambda": 0.5},
+            )
+
+        fake_mcp_resp = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "algorithm": "certq_mat",
+                                "profile_id": "S1",
+                                "quantum_wall_hours": "83.980",
+                            }
+                        ),
+                    }
+                ]
+            },
+        }
+        fake_402 = {
+            "x402Version": 2,
+            "accepts": [{"scheme": "exact", "network": "eip155:8453", "amount": "10000"}],
+            "extensions": {"bazaar": {"info": {"input": {"type": "http", "method": "POST"}}}},
+        }
+        pr_header = base64.b64encode(json.dumps(fake_402).encode("utf-8")).decode("ascii")
+
+        def fake_http(method, path, body=None, headers=None):
+            if method == "POST" and path == "/mcp":
+                req = json.loads(body.decode("utf-8"))
+                self.assertEqual(req["method"], "tools/call")
+                self.assertEqual(req["params"]["name"], "faba_preview_quantum_crossover")
+                self.assertEqual(req["params"]["arguments"], {"algorithm": "certq_mat", "profile_id": "S1"})
+                return 200, {"Content-Type": "application/json"}, json.dumps(fake_mcp_resp).encode("utf-8")
+            if method == "POST" and path == "/api/quantum-cert-v1":
+                if headers and headers.get("PAYMENT-SIGNATURE"):
+                    return (
+                        200,
+                        {"Content-Type": "application/json"},
+                        json.dumps({"product_id": "api-quantum-cert-v1", "receipt_sha256": "a" * 64}).encode("utf-8"),
+                    )
+                return 402, {"PAYMENT-REQUIRED": pr_header}, json.dumps(fake_402).encode("utf-8")
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+        with mock.patch.object(faba_mcp, "_http", side_effect=fake_http):
+            prev = json.loads(
+                faba_mcp.call_tool(
+                    "faba_preview_quantum_crossover",
+                    {"algorithm": "certq_mat", "profile_id": "S1"},
+                )
+            )
+            self.assertEqual(prev["algorithm"], "certq_mat")
+            self.assertEqual(prev["profile_id"], "S1")
+
+            probe = json.loads(
+                faba_mcp.call_tool(
+                    "faba_quantum_cert",
+                    {
+                        "mode": "ft_resource_crossover",
+                        "submode": "certq_mat",
+                        "profile_id": "S1",
+                        "n_orb": 152,
+                    },
+                )
+            )
+            self.assertEqual(probe["mode"], "free_pre_payment_probe")
+            self.assertEqual(probe["http_status"], 402)
+            self.assertEqual(probe["payment_required"]["x402Version"], 2)
+
+            import tempfile
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                paid = json.loads(
+                    faba_mcp.call_tool(
+                        "faba_quantum_cert",
+                        {
+                            "mode": "ft_resource_crossover",
+                            "submode": "certq_mat",
+                            "profile_id": "S1",
+                            "n_orb": 152,
+                            "operation_id": "faba-qcert-test-01",
+                            "payment_signature": base64.b64encode(b'{"x402Version":2}').decode("ascii"),
+                            "state_dir": tmpdir,
+                        },
+                    )
+                )
+                self.assertEqual(paid["http_status"], 200)
+                self.assertEqual(paid["body"]["product_id"], "api-quantum-cert-v1")
+
+                # Re-running the committed operation_id must be blocked by ReceiptLedger
+                blocked = json.loads(
+                    faba_mcp.call_tool(
+                        "faba_quantum_cert",
+                        {
+                            "mode": "ft_resource_crossover",
+                            "submode": "certq_mat",
+                            "profile_id": "S1",
+                            "n_orb": 152,
+                            "operation_id": "faba-qcert-test-01",
+                            "payment_signature": base64.b64encode(b'{"x402Version":2}').decode("ascii"),
+                            "state_dir": tmpdir,
+                        },
+                    )
+                )
+                self.assertTrue(blocked["blocked"])
 
 
 if __name__ == "__main__":

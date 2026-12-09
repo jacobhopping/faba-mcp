@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - direct script execution fallback
         validate_operation_id,
     )
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 BASE_URL = os.environ.get("FABA_BASE_URL", "https://fabair-agents.com").rstrip("/")
 EXPECTED_NETWORK = "eip155:8453"
 EXPECTED_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
