@@ -1,6 +1,8 @@
 # FABA MCP Server & x402 Base-USDC CLI (`faba-mcp`)
 
 [![jacobhopping/faba-mcp MCP server](https://glama.ai/mcp/servers/jacobhopping/faba-mcp/badges/score.svg)](https://glama.ai/mcp/servers/jacobhopping/faba-mcp)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-jacobhopping-faba-mcp-eda8b9a9/badge.svg)](https://www.tensorblock.co/mcp/servers/github-jacobhopping-faba-mcp-eda8b9a9)
+
 
 <a href="https://glama.ai/mcp/servers/jacobhopping/faba-mcp">
   <img width="380" height="200" src="https://glama.ai/mcp/servers/jacobhopping/faba-mcp/badge" alt="faba-mcp MCP server" />
