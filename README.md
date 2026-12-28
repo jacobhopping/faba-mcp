@@ -6,6 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.jacobhopping%2Ffaba--mcp-6f42c1)](https://registry.modelcontextprotocol.io/v0.1/servers?search=faba)
 [![Glama score](https://glama.ai/mcp/servers/jacobhopping/faba-mcp/badges/score.svg)](https://glama.ai/mcp/servers/jacobhopping/faba-mcp)
+[![Live-Verified in Awesome MCP Servers](https://img.shields.io/badge/Live_Verified-Awesome_MCP_Servers-16a34a?style=flat-square&logo=github)](https://buttercannfly.github.io/awesome/mcp-servers/)
+[![Listed in Awesome MCP Servers](https://sagargupta.online/awesome-mcp-servers/badge.svg)](https://github.com/Sagargupta16/awesome-mcp-servers)
 
 ## Quick Start (Zero Signup, Zero Wallet Needed)
 
